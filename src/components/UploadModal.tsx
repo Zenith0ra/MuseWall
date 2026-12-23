@@ -54,6 +54,7 @@ export function UploadModal({
   const [resultMsg, setResultMsg] = useState('');
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
 
   const selectedLib = useMemo(
     () => libraries.find((l) => l.id === selectedLibId) || null,
@@ -369,43 +370,67 @@ export function UploadModal({
             )}
           </div>
 
-          {/* 3. File Picker / Drop Zone */}
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragging(false);
-              if (e.dataTransfer.files) addFiles(e.dataTransfer.files);
-            }}
-            onClick={() => !uploading && inputRef.current?.click()}
-            className="rounded-2xl border-2 border-dashed p-5 text-center cursor-pointer transition-colors"
-            style={{
-              borderColor: dragging ? 'var(--accent)' : 'var(--border-strong)',
-              background: dragging ? 'var(--accent-soft)' : 'var(--bg-chip)',
-            }}
-          >
-            <input
-              ref={inputRef}
-              type="file"
-              multiple
-              accept="image/*,video/*"
-              className="hidden"
-              onChange={(e) => {
-                if (e.target.files) addFiles(e.target.files);
-                e.target.value = '';
+          {/* 3. File Picker / Drop Zone (no accept attr so Android keeps original filenames!) */}
+          <div className="space-y-2">
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
               }}
-            />
-            <ImagePlus className="w-7 h-7 mx-auto mb-1.5 opacity-70" />
-            <p className="text-xs font-medium">
-              {files.length > 0 ? '点击继续添加更多图片或视频' : '点击选择手机相册 / 文件（支持多选）'}
-            </p>
-            <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-dim)' }}>
-              最多 100 个文件 · 同名自动重命名不覆盖原图
-            </p>
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                if (e.dataTransfer.files) addFiles(e.dataTransfer.files);
+              }}
+              onClick={() => !uploading && inputRef.current?.click()}
+              className="rounded-2xl border-2 border-dashed p-5 text-center cursor-pointer transition-colors"
+              style={{
+                borderColor: dragging ? 'var(--accent)' : 'var(--border-strong)',
+                background: dragging ? 'var(--accent-soft)' : 'var(--bg-chip)',
+              }}
+            >
+              <input
+                ref={inputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files) addFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <input
+                ref={galleryInputRef}
+                type="file"
+                multiple
+                accept="image/*,video/*"
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files) addFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <ImagePlus className="w-7 h-7 mx-auto mb-1.5 opacity-70" />
+              <p className="text-xs font-medium">
+                {files.length > 0 ? '点击继续选择文件（保留原文件名）' : '点击从文件管理器选择（保留原文件名）'}
+              </p>
+              <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-dim)' }}>
+                最多 100 个文件 · 同名自动加后缀不覆盖原图
+              </p>
+            </div>
+
+            <div className="flex justify-center">
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => galleryInputRef.current?.click()}
+                className="text-[11px] underline underline-offset-2 opacity-70 hover:opacity-100 cursor-pointer disabled:opacity-40"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                或从系统相册勾选（部分安卓相册会把文件名改成数字）
+              </button>
+            </div>
           </div>
 
           {/* Selected files preview */}
@@ -429,6 +454,7 @@ export function UploadModal({
                 {previews.map((p, idx) => (
                   <div
                     key={`${p.file.name}-${idx}`}
+                    title={p.file.name}
                     className="relative aspect-square rounded-lg overflow-hidden border bg-black/30"
                     style={{ borderColor: 'var(--border)' }}
                   >
@@ -439,6 +465,9 @@ export function UploadModal({
                         {p.file.name}
                       </div>
                     )}
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 px-1 py-0.5 bg-black/65 text-[8px] text-white/95 truncate">
+                      {p.file.name}
+                    </div>
                     {!uploading && (
                       <button
                         type="button"
