@@ -548,7 +548,7 @@ export default function App() {
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="搜索角色、文件夹、文件名…"
-              className="w-full h-9 pl-8 pr-7 rounded-full text-xs border outline-none transition-colors"
+              className="w-full h-9 pl-8 pr-7 rounded-full text-xs border outline-none transition-colors placeholder:text-transparent sm:placeholder:text-[var(--text-dim)]"
               style={{
                 background: 'var(--bg-chip)',
                 borderColor: 'var(--border)',
