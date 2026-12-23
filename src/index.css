@@ -208,96 +208,165 @@ input[type="range"].weight-slider::-moz-range-thumb {
   scroll-snap-stop: always;
 }
 
-/* 35mm film strip sprocket holes */
-.film-sprockets {
+/* === Redesigned High-Craft Exhibition Scenes === */
+
+/* 1. Scrapbook dot-grid Japanese notebook paper */
+.bg-scrapbook-paper {
+  background-color: #f5ede0;
+  background-image:
+    radial-gradient(circle at 50% 42%, rgba(255, 253, 248, 0.55) 0%, transparent 65%),
+    radial-gradient(circle at 50% 50%, rgba(160, 140, 114, 0.28) 1px, transparent 1.25px),
+    linear-gradient(90deg, rgba(145, 118, 86, 0.14) 0px, transparent 22px);
+  background-size: 100% 100%, 18px 18px, 100% 100%;
+}
+
+/* Spiral notebook holes along left edge */
+.notebook-holes {
+  background-image: radial-gradient(
+    circle at 50% 50%,
+    rgba(95, 76, 56, 0.28) 3.5px,
+    rgba(255, 255, 255, 0.55) 4.2px,
+    transparent 5px
+  );
+  background-size: 18px 26px;
+  background-repeat: repeat-y;
+}
+
+/* Patterned translucent washi tape strips */
+.washi-tape-sage {
+  background-color: rgba(154, 184, 152, 0.72);
   background-image: repeating-linear-gradient(
-    to right,
+    -45deg,
+    transparent 0px,
+    transparent 4px,
+    rgba(255, 255, 255, 0.36) 4px,
+    rgba(255, 255, 255, 0.36) 7px
+  );
+  box-shadow: 0 2px 5px rgba(60, 48, 36, 0.18);
+  border-top: 1px solid rgba(255, 255, 255, 0.45);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.washi-tape-rose {
+  background-color: rgba(226, 168, 162, 0.74);
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0px,
+    transparent 5px,
+    rgba(255, 255, 255, 0.32) 5px,
+    rgba(255, 255, 255, 0.32) 7px
+  );
+  box-shadow: 0 2px 5px rgba(60, 48, 36, 0.18);
+  border-top: 1px solid rgba(255, 255, 255, 0.45);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+/* 2. Mid-century warm latte-walnut turntable plinth (high contrast for black vinyl) */
+.bg-vinyl-deck {
+  background-color: #dfd4c3;
+  background-image:
+    radial-gradient(ellipse 75% 60% at 50% 42%, rgba(255, 250, 240, 0.52) 0%, transparent 65%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(110, 82, 54, 0.025) 0px,
+      rgba(110, 82, 54, 0.025) 2px,
+      transparent 2px,
+      transparent 7px
+    ),
+    linear-gradient(180deg, rgba(255, 252, 246, 0.25) 0%, rgba(120, 94, 68, 0.14) 100%);
+}
+
+/* High-contrast glossy 12-inch LP vinyl record with bright specular light cones */
+.vinyl-disc {
+  background:
+    conic-gradient(
+      from 32deg,
+      rgba(255, 255, 255, 0.0) 0deg,
+      rgba(255, 255, 255, 0.26) 22deg,
+      rgba(255, 255, 255, 0.0) 48deg,
+      rgba(255, 255, 255, 0.0) 180deg,
+      rgba(255, 255, 255, 0.22) 202deg,
+      rgba(255, 255, 255, 0.0) 228deg,
+      rgba(255, 255, 255, 0.0) 360deg
+    ),
+    repeating-radial-gradient(
+      circle at center,
+      #0c0c0e 0px,
+      #0c0c0e 2px,
+      #232329 3px,
+      #101014 4px
+    );
+  box-shadow:
+    inset 0 0 0 1.5px rgba(255, 255, 255, 0.12),
+    0 20px 45px rgba(28, 20, 12, 0.42);
+}
+
+@keyframes vinylSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-vinyl-spin {
+  animation: vinylSpin 18s linear infinite;
+}
+
+/* 3. Editorial bone-stone magazine studio backdrop */
+.bg-magazine-studio {
+  background-color: #e6e0d6;
+  background-image:
+    radial-gradient(ellipse 80% 65% at 50% 25%, rgba(255, 253, 248, 0.65) 0%, transparent 65%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.15) 0%, rgba(120, 108, 92, 0.14) 100%);
+}
+
+/* 4. Moody darkroom table with diagonal Venetian window-blind sunlight bands */
+.bg-polaroid-blinds {
+  background-color: #15191d;
+  background-image:
+    radial-gradient(circle at 42% 38%, rgba(255, 224, 178, 0.14) 0%, transparent 56%),
+    repeating-linear-gradient(
+      -26deg,
+      rgba(255, 232, 198, 0.075) 0px,
+      rgba(255, 232, 198, 0.075) 38px,
+      rgba(0, 0, 0, 0.0) 38px,
+      rgba(0, 0, 0, 0.0) 78px
+    ),
+    linear-gradient(180deg, #1b2025 0%, #101316 100%);
+}
+
+/* 5. Film-lab illuminated darkroom light table */
+.bg-film-lighttable {
+  background-color: #0e0e11;
+  background-image:
+    radial-gradient(ellipse 68% 58% at 50% 48%, rgba(255, 196, 128, 0.13) 0%, transparent 65%),
+    linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 100% 100%, 32px 32px, 32px 32px;
+}
+
+/* Vertical 35mm film sprocket perforation tracks */
+.film-sprockets-v {
+  background-image: repeating-linear-gradient(
+    to bottom,
     transparent 0px,
     transparent 10px,
-    rgba(255, 255, 255, 0.18) 10px,
-    rgba(255, 255, 255, 0.18) 24px,
-    transparent 24px,
-    transparent 34px
+    rgba(244, 240, 232, 0.85) 10px,
+    rgba(244, 240, 232, 0.85) 26px,
+    transparent 26px,
+    transparent 38px
   );
-  background-size: 34px 12px;
-  background-repeat: repeat-x;
+  background-size: 12px 38px;
+  background-repeat: repeat-y;
   background-position: center;
 }
 
-/* Warm dark linen craft board backdrop (Polaroid scene) */
-.bg-linen-desk {
-  background-color: #241e19;
+/* 6. Airy bright Tokyo gallery white wall */
+.bg-tokyo-gallery {
+  background-color: #eceae4;
   background-image:
-    radial-gradient(circle at 50% 35%, rgba(255, 214, 165, 0.12) 0%, transparent 58%),
-    radial-gradient(circle at 50% 100%, rgba(0, 0, 0, 0.45) 0%, transparent 55%),
-    repeating-linear-gradient(
-      0deg,
-      rgba(255, 245, 230, 0.025) 0px,
-      rgba(255, 245, 230, 0.025) 1px,
-      transparent 1px,
-      transparent 5px
-    ),
-    repeating-linear-gradient(
-      90deg,
-      rgba(255, 245, 230, 0.022) 0px,
-      rgba(255, 245, 230, 0.022) 1px,
-      transparent 1px,
-      transparent 5px
-    );
-}
-
-/* Sunlit Japanese washi paper tabletop (daytime bright scene) */
-.bg-washi-desk {
-  background-color: #e8e0d2;
-  background-image:
-    linear-gradient(128deg, rgba(255, 252, 244, 0.58) 0%, rgba(255, 252, 244, 0.12) 34%, transparent 36%, transparent 62%, rgba(120, 98, 72, 0.08) 100%),
-    radial-gradient(circle at 18% 12%, rgba(255, 253, 246, 0.65) 0%, transparent 48%),
-    repeating-linear-gradient(
-      0deg,
-      rgba(110, 92, 68, 0.028) 0px,
-      rgba(110, 92, 68, 0.028) 1px,
-      transparent 1px,
-      transparent 4px
-    );
-}
-
-/* Architectural warm plaster gallery wall with overhead track spotlight */
-.bg-museum-wall {
-  background-color: #191715;
-  background-image:
-    radial-gradient(ellipse 68% 58% at 50% 18%, rgba(255, 235, 198, 0.2) 0%, rgba(255, 224, 178, 0.06) 40%, transparent 72%),
-    linear-gradient(180deg, rgba(0, 0, 0, 0.2) 0%, transparent 25%, transparent 76%, rgba(0, 0, 0, 0.5) 100%),
-    repeating-linear-gradient(
-      90deg,
-      rgba(255, 255, 255, 0.012) 0px,
-      rgba(255, 255, 255, 0.012) 1px,
-      transparent 1px,
-      transparent 6px
-    );
-}
-
-/* Semi-transparent beige masking tape pinning the Polaroid */
-.washi-tape {
-  background: linear-gradient(
-    90deg,
-    rgba(236, 221, 191, 0.58) 0%,
-    rgba(245, 234, 211, 0.72) 50%,
-    rgba(232, 215, 182, 0.56) 100%
-  );
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
-  border-top: 1px solid rgba(255, 255, 255, 0.35);
-  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
-}
-
-/* Realistic concentric vinyl record grooves */
-.vinyl-grooves {
-  background:
-    radial-gradient(circle at 35% 28%, rgba(255, 255, 255, 0.14) 0%, transparent 32%),
-    repeating-radial-gradient(
-      circle at center,
-      #101012 0px,
-      #101012 2px,
-      #1d1d22 3px,
-      #121215 4px
-    );
+    radial-gradient(ellipse 72% 48% at 50% 0%, rgba(255, 255, 255, 0.88) 0%, transparent 68%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.35) 0%, rgba(236, 234, 228, 0) 58%, rgba(168, 160, 148, 0.22) 100%);
 }
