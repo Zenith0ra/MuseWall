@@ -38,6 +38,50 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+export interface AuthStatus {
+  enabled: boolean;
+  authenticated: boolean;
+  isLocalDirect: boolean;
+}
+
+export async function fetchAuthStatus(): Promise<AuthStatus> {
+  const res = await fetch('/api/auth/status');
+  if (!res.ok) throw new Error('无法检查登录状态');
+  return res.json();
+}
+
+export async function loginWithPassword(password: string): Promise<void> {
+  const res = await fetch('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data?.error || '密码不正确');
+  }
+}
+
+export async function logoutSession(): Promise<void> {
+  await fetch('/api/auth/logout', { method: 'POST' });
+}
+
+export async function updateAuthSettings(payload: {
+  enabled: boolean;
+  password?: string;
+}): Promise<{ ok: boolean; enabled: boolean }> {
+  const res = await fetch('/api/auth/update', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || '更新密码失败');
+  }
+  return data;
+}
+
 export async function fetchBootstrap(): Promise<BootstrapResponse> {
   const res = await fetch('/api/bootstrap');
   if (!res.ok) throw new Error('无法加载图库配置');

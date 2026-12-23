@@ -25,7 +25,7 @@ async function isServerReady(port) {
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 900);
-    const res = await fetch(`http://127.0.0.1:${port}/api/bootstrap`, { signal: ctrl.signal });
+    const res = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: ctrl.signal });
     clearTimeout(timer);
     return res.ok;
   } catch {

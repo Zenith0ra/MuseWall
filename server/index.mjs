@@ -7,6 +7,20 @@ import { scanAllMedia, enrichDimensionsAsync, toPublicItem, IMAGE_EXTS, VIDEO_EX
 import { FeedSampler, computeEffectivePercentages, createRng } from './sampler.mjs';
 import { getOrCreateThumb } from './thumbs.mjs';
 import { loadFavorites, saveFavorites } from './favorites.mjs';
+import {
+  loadAuth,
+  getAuthState,
+  setPassword,
+  disableAuth,
+  verifyPassword,
+  createSessionCookie,
+  clearSessionCookie,
+  isDirectLocalRequest,
+  isAuthenticated,
+  checkRateLimit,
+  recordFailure,
+  clearFailures,
+} from './auth.mjs';
 
 const MIME_MAP = {
   '.jpg': 'image/jpeg',
@@ -24,6 +38,7 @@ const MIME_MAP = {
 const naturalCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
 
 let config = loadConfig();
+loadAuth();
 let favorites = loadFavorites();
 let indexData = scanAllMedia(config);
 let configVersion = 1;
@@ -205,6 +220,76 @@ async function runRescan() {
 
 const app = express();
 app.use(express.json({ limit: '2mb' }));
+
+// Public minimal health probe (no personal data)
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true });
+});
+
+// Public Auth Endpoints
+app.get('/api/auth/status', (req, res) => {
+  const authState = getAuthState();
+  res.json({
+    enabled: authState.enabled,
+    authenticated: isAuthenticated(req, config.port),
+    isLocalDirect: isDirectLocalRequest(req, config.port),
+  });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const limit = checkRateLimit(req);
+  if (!limit.allowed) {
+    return res.status(429).json({
+      error: `尝试次数过多，请 ${Math.ceil(limit.retryAfterSec / 60)} 分钟后再试`,
+    });
+  }
+  const password = String(req.body?.password || '');
+  if (!verifyPassword(password)) {
+    recordFailure(req);
+    return res.status(401).json({ error: '访问密码不正确' });
+  }
+  clearFailures(req);
+  res.setHeader('Set-Cookie', createSessionCookie(req));
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/logout', (_req, res) => {
+  res.setHeader('Set-Cookie', clearSessionCookie());
+  res.json({ ok: true });
+});
+
+// Global API Auth Gate (protects all gallery metadata, thumbnails, originals & config)
+app.use('/api', (req, res, next) => {
+  if (req.path === '/health' || req.path.startsWith('/auth/')) return next();
+  if (!isAuthenticated(req, config.port)) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  next();
+});
+
+// Authenticated password update
+app.post('/api/auth/update', (req, res) => {
+  const enabled = Boolean(req.body?.enabled);
+  const password = String(req.body?.password || '');
+  if (!enabled) {
+    disableAuth();
+    return res.json({ ok: true, enabled: false });
+  }
+  if (!password) {
+    const cur = getAuthState();
+    if (!cur.enabled) {
+      return res.status(400).json({ error: '请先输入至少 4 位密码' });
+    }
+    return res.json({ ok: true, enabled: true });
+  }
+  try {
+    setPassword(password);
+    res.setHeader('Set-Cookie', createSessionCookie(req));
+    res.json({ ok: true, enabled: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
 
 // Bootstrap payload
 app.get('/api/bootstrap', (_req, res) => {

@@ -13,10 +13,11 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { fetchBootstrap, fetchFeed, thumbUrl, toggleFavorite, updateConfig } from './api';
+import { fetchAuthStatus, fetchBootstrap, fetchFeed, logoutSession, thumbUrl, toggleFavorite, updateConfig } from './api';
 import { FolderShelf } from './components/FolderShelf';
 import { LibraryPicker } from './components/LibraryPicker';
 import { Lightbox } from './components/Lightbox';
+import { LockScreen } from './components/LockScreen';
 import { MasonryGrid } from './components/MasonryGrid';
 import { ReelView } from './components/ReelView';
 import { SettingsView } from './components/SettingsView';
@@ -37,6 +38,10 @@ function makeRandomSeed(): number {
 }
 
 export default function App() {
+  const [authChecked, setAuthChecked] = useState(false);
+  const [needsLogin, setNeedsLogin] = useState(false);
+  const [authEnabled, setAuthEnabled] = useState(false);
+  const [isLocalDirect, setIsLocalDirect] = useState(true);
   const [bootstrapped, setBootstrapped] = useState(false);
   const [bootError, setBootError] = useState('');
   const [config, setConfig] = useState<AppConfig | null>(null);
@@ -219,8 +224,8 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
-  // Initial bootstrap
-  useEffect(() => {
+  const loadGalleryBootstrap = useCallback(() => {
+    setBootError('');
     fetchBootstrap()
       .then((data) => {
         setConfig(data.config);
@@ -245,6 +250,26 @@ export default function App() {
         setBootError(err.message || '加载失败');
       });
   }, []);
+
+  // Initial auth check + bootstrap
+  useEffect(() => {
+    fetchAuthStatus()
+      .then((status) => {
+        setAuthEnabled(status.enabled);
+        setIsLocalDirect(status.isLocalDirect);
+        setAuthChecked(true);
+        if (status.enabled && !status.authenticated) {
+          setNeedsLogin(true);
+        } else {
+          setNeedsLogin(false);
+          loadGalleryBootstrap();
+        }
+      })
+      .catch((err) => {
+        setAuthChecked(true);
+        setBootError(err.message || '加载失败');
+      });
+  }, [loadGalleryBootstrap]);
 
   const librariesById = useMemo(() => {
     const map = new Map<string, LibraryInfo>();
@@ -369,6 +394,17 @@ export default function App() {
     setSeed(makeRandomSeed());
   };
 
+  if (needsLogin) {
+    return (
+      <LockScreen
+        onUnlocked={() => {
+          setNeedsLogin(false);
+          loadGalleryBootstrap();
+        }}
+      />
+    );
+  }
+
   if (bootError) {
     return (
       <div className="min-h-screen flex items-center justify-center p-6 text-center">
@@ -386,7 +422,7 @@ export default function App() {
     );
   }
 
-  if (!bootstrapped || !config) {
+  if (!authChecked || !bootstrapped || !config) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-3">
         <div className="w-8 h-8 rounded-full border-2 border-amber-400 border-t-transparent animate-spin" />
@@ -795,6 +831,14 @@ export default function App() {
             networkUrls={networkUrls}
             totalItems={totalItems}
             scanDurationMs={scanDurationMs}
+            authEnabled={authEnabled}
+            isLocalDirect={isLocalDirect}
+            onAuthChanged={(enabled) => setAuthEnabled(enabled)}
+            onLogout={async () => {
+              await logoutSession();
+              setBootstrapped(false);
+              setNeedsLogin(true);
+            }}
             onSaveConfig={handleSaveConfig}
             onRescanned={(res) => {
               setLibraries(res.libraries);
