@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Production build
+dist/
+
+# Local private configuration, index cache, thumbnails, and favorites
+data/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Logs & OS junk
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,38 @@
+{
+  "name": "muse-wall",
+  "version": "1.0.0",
+  "description": "Local-first, cross-device aesthetic gallery exhibition board with weighted random discovery, subfolder equalization, cover shelves, and vertical strip reader.",
+  "license": "MIT",
+  "keywords": [
+    "gallery",
+    "masonry",
+    "self-hosted",
+    "photo-viewer",
+    "pwa",
+    "local-first"
+  ],
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev:server": "node server/index.mjs",
+    "dev": "vite",
+    "build": "vite build",
+    "start": "node server/index.mjs"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "image-size": "^2.0.2",
+    "sharp": "^0.34.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.11",
+    "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.1.6",
+    "lucide-react": "^0.525.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tailwindcss": "^4.1.11",
+    "typescript": "^5.8.3",
+    "vite": "^7.0.4"
+  }
+}

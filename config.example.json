@@ -1,0 +1,68 @@
+{
+  "port": 3845,
+  "rootDir": "D:\\Pictures",
+  "ignoreDirs": ["node_modules", ".git", ".thumbnails", "@eaDir", "Thumbs.db"],
+  "homeMode": "discovery",
+  "pinnedLibraryId": "",
+  "equalizeSubfolders": true,
+  "activePreset": "balanced",
+  "libraries": [
+    {
+      "id": "cosplay",
+      "name": "Cosplay Sets",
+      "path": "Cosplay",
+      "weight": 45,
+      "accent": "#f472b6",
+      "description": "Cosplay photography and themed sets",
+      "icon": "sparkles"
+    },
+    {
+      "id": "illustrations",
+      "name": "Illustrations",
+      "path": "Illustrations",
+      "weight": 35,
+      "accent": "#a78bfa",
+      "description": "Artwork, anime illustrations, and collections",
+      "icon": "palette"
+    },
+    {
+      "id": "photography",
+      "name": "Photography",
+      "path": "Photography",
+      "weight": 15,
+      "accent": "#fb923c",
+      "description": "Daily life photos and videos",
+      "icon": "camera"
+    },
+    {
+      "id": "wallpapers",
+      "name": "Wallpapers",
+      "path": "Wallpapers",
+      "weight": 5,
+      "accent": "#38bdf8",
+      "description": "Desktop and mobile wallpapers",
+      "icon": "image"
+    }
+  ],
+  "presets": [
+    {
+      "id": "balanced",
+      "name": "默认均衡",
+      "description": "按主题权重均衡混合展示",
+      "weights": {
+        "cosplay": 45,
+        "illustrations": 35,
+        "photography": 15,
+        "wallpapers": 5
+      }
+    },
+    {
+      "id": "equal",
+      "name": "全库均等",
+      "description": "所有图库按相同权重随机出现",
+      "weights": {
+        "*": 20
+      }
+    }
+  ]
+}
