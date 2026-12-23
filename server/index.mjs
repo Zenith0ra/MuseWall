@@ -709,6 +709,8 @@ function moveFileSafe(src, dest) {
 
 // Multi-file upload into any library root, existing subfolder, or new subfolder
 app.post('/api/upload', upload.array('files', 100), async (req, res) => {
+  req.setTimeout(0);
+  res.setTimeout(0);
   const files = Array.isArray(req.files) ? req.files : [];
   try {
     if (files.length === 0) {
@@ -782,7 +784,10 @@ app.post('/api/upload', upload.array('files', 100), async (req, res) => {
       return res.status(400).json({ error: '没有支持的图片或视频文件（已跳过不支持的格式）' });
     }
 
-    await runRescan();
+    const skipRescan = req.body?.skipRescan === '1' || req.query?.skipRescan === '1';
+    if (!skipRescan) {
+      await runRescan();
+    }
 
     res.json({
       ok: true,
@@ -791,8 +796,12 @@ app.post('/api/upload', upload.array('files', 100), async (req, res) => {
       libraryId: lib.id,
       targetSubPath: allSegs.join('/'),
       savedFiles,
-      libraries: buildLibraryPayload(),
-      totalItems: indexData.totalItems,
+      ...(skipRescan
+        ? {}
+        : {
+            libraries: buildLibraryPayload(),
+            totalItems: indexData.totalItems,
+          }),
     });
   } catch (err) {
     console.error('[upload] Error:', err.message);

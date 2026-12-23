@@ -1,16 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  Check,
   CheckCircle2,
   ChevronRight,
-  FolderPlus,
   FolderOpen,
+  FolderPlus,
   ImagePlus,
+  Loader2,
+  RotateCcw,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import { fetchLibraryFolders, formatBytes } from '../api';
+import { fetchLibraryFolders, formatBytes, triggerRescan } from '../api';
 import type { FolderCard, LibraryInfo } from '../types';
+
+type ItemStatus = 'pending' | 'uploading' | 'done' | 'error';
+
+interface QueueItem {
+  uid: string;
+  file: File;
+  status: ItemStatus;
+  loaded: number;
+  errorMsg?: string;
+}
 
 interface UploadModalProps {
   libraries: LibraryInfo[];
@@ -24,6 +38,63 @@ interface UploadModalProps {
     libraryId: string;
     targetSubPath: string;
   }) => void;
+}
+
+const CONCURRENCY = 2;
+const MAX_RETRIES = 2;
+
+function uploadSingleFile(
+  file: File,
+  libraryId: string,
+  subPath: string,
+  newFolder: string,
+  onProgress: (loaded: number) => void
+): Promise<{ savedFile: string; targetSubPath: string }> {
+  return new Promise((resolve, reject) => {
+    const form = new FormData();
+    form.append('libraryId', libraryId);
+    if (subPath) form.append('subPath', subPath);
+    if (newFolder) form.append('newFolder', newFolder);
+    form.append('skipRescan', '1');
+    form.append('fileNames', JSON.stringify([file.name]));
+    form.append('files', file, file.name);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/upload');
+    xhr.timeout = 120000; // 2 min per individual file
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress(e.loaded);
+    };
+    xhr.onload = () => {
+      let data: any = {};
+      try {
+        data = JSON.parse(xhr.responseText || '{}');
+      } catch {
+        // ignore
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && data.ok) {
+        resolve({
+          savedFile: data.savedFiles?.[0] || file.name,
+          targetSubPath: data.targetSubPath || '',
+        });
+      } else {
+        const err = new Error(data?.error || `上传失败 (${xhr.status})`) as Error & { retryable?: boolean };
+        err.retryable = xhr.status === 0 || xhr.status >= 500 || xhr.status === 408;
+        reject(err);
+      }
+    };
+    xhr.onerror = () => {
+      const err = new Error('网络波动') as Error & { retryable?: boolean };
+      err.retryable = true;
+      reject(err);
+    };
+    xhr.ontimeout = () => {
+      const err = new Error('单文件超时') as Error & { retryable?: boolean };
+      err.retryable = true;
+      reject(err);
+    };
+    xhr.send(form);
+  });
 }
 
 export function UploadModal({
@@ -45,35 +116,36 @@ export function UploadModal({
   const [foldersLoading, setFoldersLoading] = useState(false);
   const [newFolder, setNewFolder] = useState('');
 
-  const [files, setFiles] = useState<File[]>([]);
+  const [queue, setQueue] = useState<QueueItem[]>([]);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [progressPct, setProgressPct] = useState(0);
-  const [progressBytes, setProgressBytes] = useState({ loaded: 0, total: 0 });
+  const [scanning, setScanning] = useState(false);
   const [error, setError] = useState('');
   const [resultMsg, setResultMsg] = useState('');
 
   const inputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
+  const uidSeqRef = useRef(0);
 
   const selectedLib = useMemo(
     () => libraries.find((l) => l.id === selectedLibId) || null,
     [libraries, selectedLibId]
   );
 
-  // Build preview URLs for selected image files
+  // Build preview URLs for up to 30 files
   const previews = useMemo(() => {
-    return files.slice(0, 24).map((file) => ({
-      file,
-      url: file.type.startsWith('image/') ? URL.createObjectURL(file) : '',
-    }));
-  }, [files]);
+    const map = new Map<string, string>();
+    queue.slice(0, 30).forEach((q) => {
+      if (q.file.type.startsWith('image/')) {
+        map.set(q.uid, URL.createObjectURL(q.file));
+      }
+    });
+    return map;
+  }, [queue.map((q) => q.uid).join('|')]);
 
   useEffect(() => {
     return () => {
-      previews.forEach((p) => {
-        if (p.url) URL.revokeObjectURL(p.url);
-      });
+      previews.forEach((url) => URL.revokeObjectURL(url));
     };
   }, [previews]);
 
@@ -89,7 +161,6 @@ export function UploadModal({
     };
   }, [onClose, uploading]);
 
-  // Load subfolders when folder picker is open
   useEffect(() => {
     if (!showFolderPicker || !selectedLibId) return;
     let cancelled = false;
@@ -109,14 +180,35 @@ export function UploadModal({
     };
   }, [showFolderPicker, selectedLibId, subPath]);
 
-  const totalSize = useMemo(
-    () => files.reduce((sum, f) => sum + f.size, 0),
-    [files]
-  );
+  const stats = useMemo(() => {
+    let totalSize = 0;
+    let loadedSize = 0;
+    let doneCount = 0;
+    let errorCount = 0;
+    let pendingCount = 0;
+    for (const q of queue) {
+      totalSize += q.file.size;
+      if (q.status === 'done') {
+        loadedSize += q.file.size;
+        doneCount += 1;
+      } else if (q.status === 'uploading') {
+        loadedSize += Math.min(q.file.size, q.loaded);
+      } else if (q.status === 'error') {
+        errorCount += 1;
+      } else {
+        pendingCount += 1;
+      }
+    }
+    const pct = totalSize > 0 ? Math.min(100, Math.round((loadedSize / totalSize) * 100)) : 0;
+    return { totalSize, loadedSize, doneCount, errorCount, pendingCount, pct };
+  }, [queue]);
 
   const addFiles = (incoming: FileList | File[]) => {
     const arr = Array.from(incoming).filter(
-      (f) => f.type.startsWith('image/') || f.type.startsWith('video/') || /\.(jpg|jpeg|png|webp|gif|avif|bmp|mp4|webm|mov)$/i.test(f.name)
+      (f) =>
+        f.type.startsWith('image/') ||
+        f.type.startsWith('video/') ||
+        /\.(jpg|jpeg|png|webp|gif|avif|bmp|mp4|webm|mov)$/i.test(f.name)
     );
     if (arr.length === 0) {
       setError('请选择图片或视频文件');
@@ -124,74 +216,130 @@ export function UploadModal({
     }
     setError('');
     setResultMsg('');
-    setFiles((prev) => [...prev, ...arr].slice(0, 100));
+    setQueue((prev) => {
+      const additions: QueueItem[] = arr.map((file) => ({
+        uid: `u-${++uidSeqRef.current}`,
+        file,
+        status: 'pending',
+        loaded: 0,
+      }));
+      return [...prev, ...additions].slice(0, 100);
+    });
   };
 
-  const removeFile = (idx: number) => {
-    setFiles((prev) => prev.filter((_, i) => i !== idx));
+  const removeItem = (uid: string) => {
+    setQueue((prev) => prev.filter((q) => q.uid !== uid));
   };
 
-  const handleUpload = () => {
-    if (files.length === 0 || !selectedLibId) {
-      setError('请先选择目标图库和图片');
+  const runQueue = async (onlyErrors = false) => {
+    if (!selectedLibId) {
+      setError('请先选择目标图库');
       return;
     }
+    const targets = queue.filter((q) => (onlyErrors ? q.status === 'error' : q.status !== 'done'));
+    if (targets.length === 0) return;
+
     setUploading(true);
     setError('');
     setResultMsg('');
-    setProgressPct(0);
-    setProgressBytes({ loaded: 0, total: totalSize });
 
-    const form = new FormData();
-    form.append('libraryId', selectedLibId);
-    if (subPath) form.append('subPath', subPath);
-    if (newFolder.trim()) form.append('newFolder', newFolder.trim());
-    form.append('fileNames', JSON.stringify(files.map((f) => f.name)));
-    files.forEach((f) => form.append('files', f, f.name));
+    const targetFolder = newFolder.trim();
+    const targetIds = new Set(targets.map((t) => t.uid));
 
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/upload');
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) {
-        setProgressBytes({ loaded: e.loaded, total: e.total });
-        setProgressPct(Math.round((e.loaded / e.total) * 100));
-      }
-    };
-    xhr.onload = () => {
-      setUploading(false);
-      let data: any = {};
-      try {
-        data = JSON.parse(xhr.responseText || '{}');
-      } catch {
-        // ignore
-      }
-      if (xhr.status >= 200 && xhr.status < 300 && data.ok) {
-        const destLabel = [selectedLib?.name || selectedLibId, data.targetSubPath]
-          .filter(Boolean)
-          .join(' / ');
-        setResultMsg(
-          `✓ 已成功上传 ${data.uploadedCount} 个文件到「${destLabel}」${
-            data.skippedCount > 0 ? `（跳过 ${data.skippedCount} 个非媒体文件）` : ''
-          }`
+    setQueue((prev) =>
+      prev.map((q) => (targetIds.has(q.uid) ? { ...q, status: 'pending', loaded: 0, errorMsg: undefined } : q))
+    );
+
+    let cursor = 0;
+    let succeeded = 0;
+    let failed = 0;
+    let finalSubPath = subPath;
+
+    const worker = async () => {
+      while (true) {
+        const idx = cursor;
+        cursor += 1;
+        if (idx >= targets.length) break;
+        const item = targets[idx];
+
+        setQueue((prev) =>
+          prev.map((q) => (q.uid === item.uid ? { ...q, status: 'uploading', loaded: 0 } : q))
         );
-        setFiles([]);
-        setNewFolder('');
-        onUploaded({
-          libraries: data.libraries,
-          totalItems: data.totalItems,
-          uploadedCount: data.uploadedCount,
-          libraryId: data.libraryId,
-          targetSubPath: data.targetSubPath,
-        });
-      } else {
-        setError(data?.error || `上传失败 (${xhr.status})`);
+
+        let uploaded = false;
+        let lastErrMsg = '上传失败';
+
+        for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+          try {
+            const res = await uploadSingleFile(
+              item.file,
+              selectedLibId,
+              subPath,
+              targetFolder,
+              (loaded) => {
+                setQueue((prev) =>
+                  prev.map((q) => (q.uid === item.uid ? { ...q, loaded } : q))
+                );
+              }
+            );
+            finalSubPath = res.targetSubPath || finalSubPath;
+            uploaded = true;
+            break;
+          } catch (err) {
+            const e = err as Error & { retryable?: boolean };
+            lastErrMsg = e.message || '网络中断';
+            if (!e.retryable || attempt === MAX_RETRIES) break;
+            await new Promise((r) => setTimeout(r, 900 * (attempt + 1)));
+          }
+        }
+
+        if (uploaded) {
+          succeeded += 1;
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.uid === item.uid ? { ...q, status: 'done', loaded: q.file.size, errorMsg: undefined } : q
+            )
+          );
+        } else {
+          failed += 1;
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.uid === item.uid ? { ...q, status: 'error', loaded: 0, errorMsg: lastErrMsg } : q
+            )
+          );
+        }
       }
     };
-    xhr.onerror = () => {
-      setUploading(false);
-      setError('网络中断，上传失败');
-    };
-    xhr.send(form);
+
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, targets.length) }, () => worker()));
+
+    if (succeeded > 0) {
+      setScanning(true);
+      try {
+        const rescan = await triggerRescan();
+        onUploaded({
+          libraries: rescan.libraries,
+          totalItems: rescan.totalItems,
+          uploadedCount: succeeded,
+          libraryId: selectedLibId,
+          targetSubPath: finalSubPath,
+        });
+      } catch {
+        // watcher will still catch it
+      } finally {
+        setScanning(false);
+      }
+    }
+
+    setUploading(false);
+    const destLabel = [selectedLib?.name || selectedLibId, finalSubPath].filter(Boolean).join(' / ');
+    if (failed === 0) {
+      setResultMsg(`✓ 全部 ${succeeded} 个文件已上传到「${destLabel}」`);
+    } else if (succeeded > 0) {
+      setError(`已成功 ${succeeded} 个，失败 ${failed} 个。点击下方「重试失败项」可继续传完剩余文件。`);
+    } else {
+      setError(`上传失败（${failed} 个），请检查网络后点击重试。`);
+    }
   };
 
   const segments = subPath ? subPath.split('/').filter(Boolean) : [];
@@ -305,7 +453,6 @@ export function UploadModal({
                 className="p-3 rounded-2xl border space-y-2.5"
                 style={{ background: 'var(--bg-chip)', borderColor: 'var(--border)' }}
               >
-                {/* Breadcrumbs */}
                 <div className="flex flex-wrap items-center gap-1 text-[11px]">
                   <button
                     type="button"
@@ -331,7 +478,6 @@ export function UploadModal({
                   })}
                 </div>
 
-                {/* Subfolder list */}
                 {foldersLoading ? (
                   <p className="text-[11px] opacity-60 py-1">加载子文件夹…</p>
                 ) : folders.length > 0 ? (
@@ -354,7 +500,6 @@ export function UploadModal({
                   </p>
                 )}
 
-                {/* New subfolder input */}
                 <div className="flex items-center gap-2 pt-1">
                   <FolderPlus className="w-3.5 h-3.5 shrink-0 opacity-60" />
                   <input
@@ -413,10 +558,10 @@ export function UploadModal({
               />
               <ImagePlus className="w-7 h-7 mx-auto mb-1.5 opacity-70" />
               <p className="text-xs font-medium">
-                {files.length > 0 ? '点击继续选择文件（保留原文件名）' : '点击从文件管理器选择（保留原文件名）'}
+                {queue.length > 0 ? '点击继续添加文件（保留原文件名）' : '点击从文件管理器选择（保留原文件名）'}
               </p>
               <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-dim)' }}>
-                最多 100 个文件 · 同名自动加后缀不覆盖原图
+                逐张小包队列上传 · 断线自动重试 · 同名不覆盖原图
               </p>
             </div>
 
@@ -433,78 +578,118 @@ export function UploadModal({
             </div>
           </div>
 
-          {/* Selected files preview */}
-          {files.length > 0 && (
+          {/* Selected files preview with per-file upload status */}
+          {queue.length > 0 && (
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span style={{ color: 'var(--text-muted)' }}>
-                  已选 {files.length} 个文件（{formatBytes(totalSize)}）
+                <span style={{ color: 'var(--text-muted)' }} className="tabular-nums">
+                  {queue.length} 个文件（{formatBytes(stats.totalSize)}）
+                  {stats.doneCount > 0 && ` · 已完成 ${stats.doneCount}`}
+                  {stats.errorCount > 0 && ` · 失败 ${stats.errorCount}`}
                 </span>
                 {!uploading && (
                   <button
                     type="button"
-                    onClick={() => setFiles([])}
+                    onClick={() => {
+                      setQueue([]);
+                      setResultMsg('');
+                      setError('');
+                    }}
                     className="text-[11px] text-rose-400 hover:underline cursor-pointer"
                   >
                     清空
                   </button>
                 )}
               </div>
-              <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 max-h-44 overflow-y-auto pr-1">
-                {previews.map((p, idx) => (
-                  <div
-                    key={`${p.file.name}-${idx}`}
-                    title={p.file.name}
-                    className="relative aspect-square rounded-lg overflow-hidden border bg-black/30"
-                    style={{ borderColor: 'var(--border)' }}
-                  >
-                    {p.url ? (
-                      <img src={p.url} alt={p.file.name} className="w-full h-full object-cover" />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center p-1 text-[9px] text-center opacity-75">
-                        {p.file.name}
+
+              <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 max-h-48 overflow-y-auto pr-1">
+                {queue.slice(0, 30).map((q) => {
+                  const previewUrl = previews.get(q.uid);
+                  return (
+                    <div
+                      key={q.uid}
+                      title={q.errorMsg ? `${q.file.name} (${q.errorMsg})` : q.file.name}
+                      className="relative aspect-square rounded-lg overflow-hidden border bg-black/30"
+                      style={{
+                        borderColor:
+                          q.status === 'done'
+                            ? '#34d399'
+                            : q.status === 'error'
+                            ? '#fb7185'
+                            : 'var(--border)',
+                      }}
+                    >
+                      {previewUrl ? (
+                        <img src={previewUrl} alt={q.file.name} className="w-full h-full object-cover" />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center p-1 text-[9px] text-center opacity-75">
+                          {q.file.name}
+                        </div>
+                      )}
+
+                      {/* Status overlay */}
+                      {q.status === 'uploading' && (
+                        <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
+                          <Loader2 className="w-4 h-4 text-amber-400 animate-spin" />
+                        </div>
+                      )}
+                      {q.status === 'done' && (
+                        <div className="absolute top-1 left-1 w-4 h-4 rounded-full bg-emerald-500 text-black flex items-center justify-center">
+                          <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        </div>
+                      )}
+                      {q.status === 'error' && (
+                        <div className="absolute inset-0 bg-rose-950/60 flex items-center justify-center">
+                          <AlertCircle className="w-5 h-5 text-rose-400" />
+                        </div>
+                      )}
+
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 px-1 py-0.5 bg-black/65 text-[8px] text-white/95 truncate">
+                        {q.file.name}
                       </div>
-                    )}
-                    <div className="pointer-events-none absolute inset-x-0 bottom-0 px-1 py-0.5 bg-black/65 text-[8px] text-white/95 truncate">
-                      {p.file.name}
+
+                      {!uploading && q.status !== 'uploading' && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeItem(q.uid);
+                          }}
+                          className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer"
+                          aria-label="移除"
+                        >
+                          <Trash2 className="w-2.5 h-2.5" />
+                        </button>
+                      )}
                     </div>
-                    {!uploading && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          removeFile(idx);
-                        }}
-                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer"
-                        aria-label="移除"
-                      >
-                        <Trash2 className="w-2.5 h-2.5" />
-                      </button>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
-              {files.length > previews.length && (
+              {queue.length > 30 && (
                 <p className="text-[10px]" style={{ color: 'var(--text-dim)' }}>
-                  还有 {files.length - previews.length} 个文件未展开缩略图预览，上传时会全部提交。
+                  还有 {queue.length - 30} 个文件在队列中，上传时会全部提交。
                 </p>
               )}
             </div>
           )}
 
           {/* Upload progress bar */}
-          {uploading && (
+          {(uploading || scanning) && (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs tabular-nums">
-                <span style={{ color: 'var(--accent)' }}>正在上传并索引… {progressPct}%</span>
+                <span style={{ color: 'var(--accent)' }}>
+                  {scanning
+                    ? '上传完成，正在更新图库索引…'
+                    : `已完成 ${stats.doneCount} / ${queue.length} · ${stats.pct}%`}
+                </span>
                 <span style={{ color: 'var(--text-dim)' }}>
-                  {formatBytes(progressBytes.loaded)} / {formatBytes(progressBytes.total)}
+                  {formatBytes(stats.loadedSize)} / {formatBytes(stats.totalSize)}
                 </span>
               </div>
               <div className="h-2 w-full rounded-full overflow-hidden bg-white/10">
                 <div
                   className="h-full bg-amber-500 transition-all duration-150"
-                  style={{ width: `${progressPct}%` }}
+                  style={{ width: `${scanning ? 100 : stats.pct}%` }}
                 />
               </div>
             </div>
@@ -531,16 +716,30 @@ export function UploadModal({
             className="px-4 py-2 rounded-xl text-xs font-medium hover:bg-white/10 cursor-pointer disabled:opacity-40"
             style={{ color: 'var(--text-muted)' }}
           >
-            {resultMsg ? '完成' : '取消'}
+            {resultMsg && stats.errorCount === 0 ? '完成' : '取消'}
           </button>
-          <button
-            type="button"
-            disabled={uploading || files.length === 0}
-            onClick={handleUpload}
-            className="px-5 py-2 rounded-xl text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-black transition-colors cursor-pointer disabled:opacity-50"
-          >
-            {uploading ? `上传中 ${progressPct}%` : `开始上传（${files.length}）`}
-          </button>
+
+          {stats.errorCount > 0 && !uploading && (
+            <button
+              type="button"
+              onClick={() => void runQueue(true)}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-rose-500 hover:bg-rose-400 text-white transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              重试失败项（{stats.errorCount}）
+            </button>
+          )}
+
+          {stats.pendingCount > 0 && (
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => void runQueue(false)}
+              className="px-5 py-2 rounded-xl text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-black transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {uploading ? `上传中 ${stats.pct}%` : `开始上传（${stats.pendingCount}）`}
+            </button>
+          )}
         </div>
       </div>
     </div>
