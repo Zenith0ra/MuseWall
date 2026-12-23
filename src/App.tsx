@@ -19,7 +19,7 @@ import { LibraryPicker } from './components/LibraryPicker';
 import { Lightbox } from './components/Lightbox';
 import { MasonryGrid } from './components/MasonryGrid';
 import { ReelView } from './components/ReelView';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsView } from './components/SettingsView';
 import { StripReader } from './components/StripReader';
 import type {
   AppConfig,
@@ -75,7 +75,6 @@ export default function App() {
 
   // Modals / Overlays
   const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [lightboxState, setLightboxState] = useState<{ items: MediaItem[]; index: number } | null>(null);
   const [stripState, setStripState] = useState<{ libraryId: string; folderPath: string; folderName: string } | null>(null);
 
@@ -84,7 +83,6 @@ export default function App() {
   const navStateRef = useRef({
     lightboxState,
     stripState,
-    settingsOpen,
     libraryPickerOpen,
     activeLibraryId,
     folderPrefix,
@@ -93,7 +91,6 @@ export default function App() {
   navStateRef.current = {
     lightboxState,
     stripState,
-    settingsOpen,
     libraryPickerOpen,
     activeLibraryId,
     folderPrefix,
@@ -124,10 +121,6 @@ export default function App() {
       }
       if (s.stripState) {
         setStripState(null);
-        return;
-      }
-      if (s.settingsOpen) {
-        setSettingsOpen(false);
         return;
       }
       if (s.libraryPickerOpen) {
@@ -187,16 +180,6 @@ export default function App() {
   const closeStrip = useCallback(() => {
     setStripState(null);
     popHistoryLayerIfMatches('strip');
-  }, [popHistoryLayerIfMatches]);
-
-  const openSettings = useCallback(() => {
-    setSettingsOpen(true);
-    pushHistoryLayer('settings');
-  }, [pushHistoryLayer]);
-
-  const closeSettings = useCallback(() => {
-    setSettingsOpen(false);
-    popHistoryLayerIfMatches('settings');
   }, [popHistoryLayerIfMatches]);
 
   const handleFolderPrefixChange = useCallback((nextPrefix: string) => {
@@ -271,7 +254,7 @@ export default function App() {
         sort: libraryTab === 'random' || libraryTab === 'reel' ? 'random' : libraryTab,
       };
     }
-    if (mainTab === 'hub') return null;
+    if (mainTab === 'hub' || mainTab === 'settings') return null;
     if (mainTab === 'favorites') {
       return { scope: 'favorites', sort: 'random' };
     }
@@ -403,10 +386,16 @@ export default function App() {
     );
   }
 
+  const isMobileReel = !activeLibraryId && mainTab === 'reel';
+
   return (
     <div className="min-h-screen flex flex-col pb-20 md:pb-8">
-      {/* Top Frosted Header */}
-      <header className="sticky top-0 z-30 glass-panel border-b safe-pt">
+      {/* Top Frosted Header (hidden on mobile during Reel tab to avoid overlapping controls) */}
+      <header
+        className={`sticky top-0 z-30 glass-panel border-b safe-pt ${
+          isMobileReel ? 'hidden md:block' : ''
+        }`}
+      >
         <div className="max-w-[1800px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-3">
           {/* Brand + Desktop Nav */}
           <div className="flex items-center gap-5 shrink-0">
@@ -520,9 +509,13 @@ export default function App() {
             </button>
 
             <button
-              onClick={openSettings}
-              className="hidden md:flex items-center gap-1.5 px-3 h-9 rounded-full border text-xs font-medium hover:bg-white/10 transition-colors cursor-pointer"
-              style={{ borderColor: 'var(--border)' }}
+              onClick={() => goMainTab('settings')}
+              className={`hidden md:flex items-center gap-1.5 px-3 h-9 rounded-full border text-xs font-medium transition-colors cursor-pointer ${
+                !activeLibraryId && mainTab === 'settings'
+                  ? 'bg-amber-500/20 text-amber-400 border-amber-400/40'
+                  : 'hover:bg-white/10'
+              }`}
+              style={!activeLibraryId && mainTab === 'settings' ? undefined : { borderColor: 'var(--border)' }}
             >
               <Sliders className="w-3.5 h-3.5" />
               权重设置
@@ -680,7 +673,7 @@ export default function App() {
                 </p>
               </div>
               <button
-                onClick={openSettings}
+                onClick={() => goMainTab('settings')}
                 className="px-3 py-1.5 rounded-full border text-xs font-medium hover:bg-white/10 cursor-pointer flex items-center gap-1.5"
                 style={{ borderColor: 'var(--border-strong)' }}
               >
@@ -768,6 +761,22 @@ export default function App() {
               })}
             </div>
           </div>
+        ) : mainTab === 'settings' ? (
+          /* === Full-Page Settings & Weights Tab === */
+          <SettingsView
+            config={config}
+            libraries={libraries}
+            networkUrls={networkUrls}
+            totalItems={totalItems}
+            scanDurationMs={scanDurationMs}
+            onSaveConfig={handleSaveConfig}
+            onRescanned={(res) => {
+              setLibraries(res.libraries);
+              setTotalItems(res.totalItems);
+              setScanDurationMs(res.scanDurationMs);
+              setSeed(makeRandomSeed());
+            }}
+          />
         ) : mainTab === 'favorites' ? (
           /* === Favorites View === */
           <div className="space-y-3">
@@ -881,9 +890,9 @@ export default function App() {
             收藏
           </button>
           <button
-            onClick={openSettings}
+            onClick={() => goMainTab('settings')}
             className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer"
-            style={{ color: 'var(--text-muted)' }}
+            style={{ color: !activeLibraryId && mainTab === 'settings' ? 'var(--accent)' : 'var(--text-muted)' }}
           >
             <Sliders className="w-5 h-5" />
             权重
@@ -916,24 +925,6 @@ export default function App() {
           folderName={stripState.folderName}
           onClose={closeStrip}
           onToggleFavorite={handleToggleFavorite}
-        />
-      )}
-
-      {settingsOpen && (
-        <SettingsModal
-          config={config}
-          libraries={libraries}
-          networkUrls={networkUrls}
-          totalItems={totalItems}
-          scanDurationMs={scanDurationMs}
-          onClose={closeSettings}
-          onSaveConfig={handleSaveConfig}
-          onRescanned={(res) => {
-            setLibraries(res.libraries);
-            setTotalItems(res.totalItems);
-            setScanDurationMs(res.scanDurationMs);
-            setSeed(makeRandomSeed());
-          }}
         />
       )}
     </div>

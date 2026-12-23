@@ -452,7 +452,7 @@ export function ReelView({
                 }`}
               />
             </div>
-            <span className="text-[10px] text-white/85 drop-shadow">
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-black/50 backdrop-blur-sm text-white/95 leading-none">
               {activeItem.isFavorite ? '已赞' : '收藏'}
             </span>
           </button>
@@ -473,7 +473,7 @@ export function ReelView({
             >
               <Palette className="w-5 h-5" />
             </div>
-            <span className="text-[10px] text-white/85 drop-shadow">画框</span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-black/50 backdrop-blur-sm text-white/95 leading-none">画框</span>
           </button>
 
           <button
@@ -486,7 +486,7 @@ export function ReelView({
             <div className="w-11 h-11 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-md border border-white/15 flex items-center justify-center shadow-lg">
               <Maximize2 className="w-5 h-5 text-white" />
             </div>
-            <span className="text-[10px] text-white/85 drop-shadow">原图</span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-black/50 backdrop-blur-sm text-white/95 leading-none">原图</span>
           </button>
 
           {activeItem.folderPath && (
@@ -500,7 +500,7 @@ export function ReelView({
               <div className="w-11 h-11 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-md border border-white/15 flex items-center justify-center shadow-lg">
                 <BookOpen className="w-5 h-5 text-white" />
               </div>
-              <span className="text-[10px] text-white/85 drop-shadow">整套</span>
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-black/50 backdrop-blur-sm text-white/95 leading-none">整套</span>
             </button>
           )}
         </div>
