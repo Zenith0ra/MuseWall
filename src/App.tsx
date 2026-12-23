@@ -28,7 +28,6 @@ import type {
   LibraryInfo,
   LibraryViewTab,
   MainTab,
-  MediaFilter,
   MediaItem,
   NetworkUrls,
 } from './types';
@@ -55,7 +54,6 @@ export default function App() {
 
   // Feed filters
   const [seed, setSeed] = useState<number>(() => makeRandomSeed());
-  const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
   const [density, setDensity] = useState<Density>(() => {
     const saved = localStorage.getItem('musewall_density');
     return saved === 'cozy' || saved === 'compact' ? saved : 'normal';
@@ -284,7 +282,7 @@ export default function App() {
           seed,
           offset,
           limit: 42,
-          type: mediaFilter,
+          type: 'all',
           q: searchQuery,
         });
         if (reqId !== feedReqIdRef.current) return;
@@ -297,13 +295,13 @@ export default function App() {
         }
       }
     },
-    [feedContext, seed, mediaFilter, searchQuery]
+    [feedContext, seed, searchQuery]
   );
 
   useEffect(() => {
     if (!bootstrapped || !feedContext) return;
     loadFeedPage(0, false);
-  }, [bootstrapped, feedContext, seed, mediaFilter, searchQuery, config?.activePreset, config?.equalizeSubfolders, loadFeedPage]);
+  }, [bootstrapped, feedContext, seed, searchQuery, config?.activePreset, config?.equalizeSubfolders, loadFeedPage]);
 
   const handleLoadMore = useCallback(() => {
     if (feedLoading || !feedHasMore) return;
@@ -650,8 +648,6 @@ export default function App() {
             ) : (
               <>
                 <FeedToolbar
-                  mediaFilter={mediaFilter}
-                  onChangeFilter={setMediaFilter}
                   density={density}
                   onChangeDensity={setDensity}
                   boardStyle={boardStyle}
@@ -816,8 +812,6 @@ export default function App() {
                 <h1 className="text-lg font-semibold">我的收藏</h1>
               </div>
               <FeedToolbar
-                mediaFilter={mediaFilter}
-                onChangeFilter={setMediaFilter}
                 density={density}
                 onChangeDensity={setDensity}
                 boardStyle={boardStyle}
@@ -862,8 +856,6 @@ export default function App() {
               />
 
               <FeedToolbar
-                mediaFilter={mediaFilter}
-                onChangeFilter={setMediaFilter}
                 density={density}
                 onChangeDensity={setDensity}
                 boardStyle={boardStyle}
@@ -968,8 +960,6 @@ export default function App() {
 }
 
 function FeedToolbar({
-  mediaFilter,
-  onChangeFilter,
   density,
   onChangeDensity,
   boardStyle,
@@ -977,8 +967,6 @@ function FeedToolbar({
   total,
   standalone = false,
 }: {
-  mediaFilter: MediaFilter;
-  onChangeFilter: (f: MediaFilter) => void;
   density: Density;
   onChangeDensity: (d: Density) => void;
   boardStyle: BoardStyle;
@@ -1019,29 +1007,6 @@ function FeedToolbar({
               }}
             >
               {s.label}
-            </button>
-          ))}
-        </div>
-
-        <div
-          className="flex items-center rounded-full p-0.5 border h-8"
-          style={{ background: 'var(--bg-chip)', borderColor: 'var(--border)' }}
-        >
-          {[
-            { id: 'all', label: '全部' },
-            { id: 'image', label: '图' },
-            { id: 'video', label: '视频' },
-          ].map((f) => (
-            <button
-              key={f.id}
-              onClick={() => onChangeFilter(f.id as MediaFilter)}
-              className="px-2.5 h-full rounded-full transition-colors cursor-pointer"
-              style={{
-                background: mediaFilter === f.id ? 'var(--bg-card)' : 'transparent',
-                color: mediaFilter === f.id ? 'var(--text)' : 'var(--text-muted)',
-              }}
-            >
-              {f.label}
             </button>
           ))}
         </div>
