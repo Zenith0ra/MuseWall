@@ -1,8 +1,8 @@
 export type HomeMode = 'discovery' | 'hub' | 'library';
 export type MediaFilter = 'all' | 'image' | 'video';
 export type Density = 'cozy' | 'normal' | 'compact';
-export type MainTab = 'discovery' | 'hub' | 'favorites';
-export type LibraryViewTab = 'random' | 'folders' | 'newest' | 'name';
+export type MainTab = 'discovery' | 'reel' | 'hub' | 'favorites';
+export type LibraryViewTab = 'random' | 'reel' | 'folders' | 'newest' | 'name';
 
 export interface LibraryConfig {
   id: string;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Film,
   FolderOpen,
   Heart,
   LayoutGrid,
@@ -17,6 +18,7 @@ import { FolderShelf } from './components/FolderShelf';
 import { LibraryPicker } from './components/LibraryPicker';
 import { Lightbox } from './components/Lightbox';
 import { MasonryGrid } from './components/MasonryGrid';
+import { ReelView } from './components/ReelView';
 import { SettingsModal } from './components/SettingsModal';
 import { StripReader } from './components/StripReader';
 import type {
@@ -266,7 +268,7 @@ export default function App() {
       if (libraryTab === 'folders') return null; // handled by FolderShelf
       return {
         scope: `library:${activeLibraryId}`,
-        sort: libraryTab === 'random' ? 'random' : libraryTab,
+        sort: libraryTab === 'random' || libraryTab === 'reel' ? 'random' : libraryTab,
       };
     }
     if (mainTab === 'hub') return null;
@@ -431,6 +433,17 @@ export default function App() {
                 发现
               </button>
               <button
+                onClick={() => goMainTab('reel')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                  !activeLibraryId && mainTab === 'reel'
+                    ? 'bg-amber-500/20 text-amber-400'
+                    : 'hover:bg-white/10'
+                }`}
+              >
+                <Film className="w-3.5 h-3.5" />
+                漫游
+              </button>
+              <button
                 onClick={() => goMainTab('hub')}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                   !activeLibraryId && mainTab === 'hub'
@@ -558,6 +571,7 @@ export default function App() {
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                 {[
                   { id: 'random', label: '随机漫游' },
+                  { id: 'reel', label: '沉浸漫游' },
                   { id: 'folders', label: '文件夹封面墙' },
                   { id: 'newest', label: '最新' },
                   { id: 'name', label: '名称顺序' },
@@ -582,7 +596,24 @@ export default function App() {
               </div>
             </div>
 
-            {libraryTab === 'folders' ? (
+            {libraryTab === 'reel' ? (
+              <ReelView
+                items={feedItems}
+                librariesById={librariesById}
+                title={activeLibrary.name}
+                hasMore={feedHasMore}
+                loading={feedLoading}
+                fullOverlay
+                onLoadMore={handleLoadMore}
+                onShuffle={handleShuffle}
+                onToggleFavorite={handleToggleFavorite}
+                onOpenLightbox={(idx) => openLightbox(feedItems, idx)}
+                onOpenFolderStrip={(libId, folderPath, folderName) =>
+                  openStrip(libId, folderPath, folderName)
+                }
+                onBack={() => setLibraryTab('random')}
+              />
+            ) : libraryTab === 'folders' ? (
               <FolderShelf
                 libraryId={activeLibrary.id}
                 libraryName={activeLibrary.name}
@@ -622,6 +653,22 @@ export default function App() {
               </>
             )}
           </>
+        ) : mainTab === 'reel' ? (
+          /* === Douyin-style Fullscreen Framed Reel View === */
+          <ReelView
+            items={feedItems}
+            librariesById={librariesById}
+            title="漫游放映厅"
+            hasMore={feedHasMore}
+            loading={feedLoading}
+            onLoadMore={handleLoadMore}
+            onShuffle={handleShuffle}
+            onToggleFavorite={handleToggleFavorite}
+            onOpenLightbox={(idx) => openLightbox(feedItems, idx)}
+            onOpenFolderStrip={(libId, folderPath, folderName) =>
+              openStrip(libId, folderPath, folderName)
+            }
+          />
         ) : mainTab === 'hub' ? (
           /* === Library Exhibition Hub === */
           <div className="space-y-4">
@@ -800,7 +847,7 @@ export default function App() {
 
       {/* Mobile Bottom Tab Bar */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 glass-panel border-t safe-pb">
-        <div className="grid grid-cols-4 h-14">
+        <div className="grid grid-cols-5 h-14">
           <button
             onClick={() => goMainTab('discovery')}
             className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer"
@@ -808,6 +855,14 @@ export default function App() {
           >
             <Sparkles className="w-5 h-5" />
             发现
+          </button>
+          <button
+            onClick={() => goMainTab('reel')}
+            className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer"
+            style={{ color: !activeLibraryId && mainTab === 'reel' ? 'var(--accent)' : 'var(--text-muted)' }}
+          >
+            <Film className="w-5 h-5" />
+            漫游
           </button>
           <button
             onClick={() => goMainTab('hub')}
@@ -850,6 +905,7 @@ export default function App() {
           onOpenFolderStrip={(libraryId, folderPath, folderName) =>
             openStrip(libraryId, folderPath, folderName, true)
           }
+          onLoadMore={handleLoadMore}
         />
       )}
 

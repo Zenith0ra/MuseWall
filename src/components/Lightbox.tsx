@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   ChevronLeft,
@@ -13,6 +13,14 @@ import {
 import { formatBytes, mediaUrl } from '../api';
 import type { LibraryInfo, MediaItem } from '../types';
 
+const SLIDESHOW_INTERVALS = [2, 3, 5, 8, 12];
+const SLIDE_GAP = 24;
+
+function readSavedInterval(): number {
+  const saved = Number(localStorage.getItem('musewall_slideshow_sec'));
+  return SLIDESHOW_INTERVALS.includes(saved) ? saved : 3;
+}
+
 interface LightboxProps {
   items: MediaItem[];
   index: number;
@@ -21,6 +29,7 @@ interface LightboxProps {
   onClose: () => void;
   onToggleFavorite: (item: MediaItem) => void;
   onOpenFolderStrip: (libraryId: string, folderPath: string, folderName: string) => void;
+  onLoadMore?: () => void;
 }
 
 export function Lightbox({
@@ -31,13 +40,21 @@ export function Lightbox({
   onClose,
   onToggleFavorite,
   onOpenFolderStrip,
+  onLoadMore,
 }: LightboxProps) {
   const item = items[index];
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [showChrome, setShowChrome] = useState(true);
   const [slideshow, setSlideshow] = useState(false);
-  const [intervalSec, setIntervalSec] = useState(4);
+  const [intervalSec, setIntervalSec] = useState<number>(() => readSavedInterval());
+
+  // 3-slide smooth horizontal swipe state
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [offsetX, setOffsetX] = useState(0);
+  const [animating, setAnimating] = useState(false);
+  const isTransitioningRef = useRef(false);
+  const commitTimerRef = useRef<number | null>(null);
 
   const dragRef = useRef<{ active: boolean; x: number; y: number; px: number; py: number }>({
     active: false,
@@ -46,7 +63,18 @@ export function Lightbox({
     px: 0,
     py: 0,
   });
-  const touchStartRef = useRef<{ x: number; y: number; t: number } | null>(null);
+
+  const touchRef = useRef<{
+    startX: number;
+    startY: number;
+    startTime: number;
+    locked: 'none' | 'h' | 'v';
+    dx: number;
+  } | null>(null);
+
+  useEffect(() => {
+    localStorage.setItem('musewall_slideshow_sec', String(intervalSec));
+  }, [intervalSec]);
 
   useEffect(() => {
     setZoom(1);
@@ -57,12 +85,20 @@ export function Lightbox({
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = '';
+      if (commitTimerRef.current) window.clearTimeout(commitTimerRef.current);
     };
   }, []);
 
+  // Trigger infinite scroll load when approaching end
+  useEffect(() => {
+    if (onLoadMore && index >= items.length - 5) {
+      onLoadMore();
+    }
+  }, [index, items.length, onLoadMore]);
+
   // Preload adjacent images
   useEffect(() => {
-    [index - 1, index + 1].forEach((i) => {
+    [index - 2, index - 1, index + 1, index + 2].forEach((i) => {
       const adj = items[i];
       if (adj && adj.type === 'image') {
         const img = new Image();
@@ -71,22 +107,49 @@ export function Lightbox({
     });
   }, [index, items]);
 
+  const animateToIndex = useCallback(
+    (targetIdx: number) => {
+      if (isTransitioningRef.current) return;
+      if (targetIdx < 0 || targetIdx >= items.length || targetIdx === index) return;
+
+      const dir = targetIdx > index ? -1 : 1;
+      const stageW = stageRef.current?.clientWidth || window.innerWidth;
+      isTransitioningRef.current = true;
+      setAnimating(true);
+      setOffsetX(dir * (stageW + SLIDE_GAP));
+
+      if (commitTimerRef.current) window.clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = window.setTimeout(() => {
+        setAnimating(false);
+        setOffsetX(0);
+        onChangeIndex(targetIdx);
+        isTransitioningRef.current = false;
+      }, 260);
+    },
+    [index, items.length, onChangeIndex]
+  );
+
   // Slideshow timer
   useEffect(() => {
     if (!slideshow || items.length <= 1) return;
     if (item?.type === 'video') return;
     const timer = window.setInterval(() => {
-      onChangeIndex((index + 1) % items.length);
+      const next = (index + 1) % items.length;
+      if (next === 0) {
+        onChangeIndex(0);
+      } else {
+        animateToIndex(next);
+      }
     }, intervalSec * 1000);
     return () => window.clearInterval(timer);
-  }, [slideshow, intervalSec, index, items.length, item?.type, onChangeIndex]);
+  }, [slideshow, intervalSec, index, items.length, item?.type, animateToIndex, onChangeIndex]);
 
   // Keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
-      else if (e.key === 'ArrowRight') onChangeIndex(Math.min(items.length - 1, index + 1));
-      else if (e.key === 'ArrowLeft') onChangeIndex(Math.max(0, index - 1));
+      else if (e.key === 'ArrowRight') animateToIndex(index + 1);
+      else if (e.key === 'ArrowLeft') animateToIndex(index - 1);
       else if (e.key === ' ') {
         e.preventDefault();
         setSlideshow((s) => !s);
@@ -104,10 +167,19 @@ export function Lightbox({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [index, items.length, item, onChangeIndex, onClose, onToggleFavorite]);
+  }, [index, item, animateToIndex, onClose, onToggleFavorite]);
 
   if (!item) return null;
   const lib = librariesById.get(item.libraryId);
+  const prevItem = index > 0 ? items[index - 1] : null;
+  const nextItem = index < items.length - 1 ? items[index + 1] : null;
+
+  const cycleInterval = () => {
+    setIntervalSec((s) => {
+      const idx = SLIDESHOW_INTERVALS.indexOf(s);
+      return SLIDESHOW_INTERVALS[(idx + 1) % SLIDESHOW_INTERVALS.length];
+    });
+  };
 
   const handleWheel = (e: React.WheelEvent) => {
     if (item.type === 'video') return;
@@ -138,36 +210,154 @@ export function Lightbox({
   };
 
   const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length !== 1) return;
+    if (e.touches.length !== 1 || zoom > 1.02 || isTransitioningRef.current) return;
     const t = e.touches[0];
-    touchStartRef.current = { x: t.clientX, y: t.clientY, t: Date.now() };
+    setAnimating(false);
+    touchRef.current = {
+      startX: t.clientX,
+      startY: t.clientY,
+      startTime: Date.now(),
+      locked: 'none',
+      dx: 0,
+    };
   };
 
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    if (!touchStartRef.current || zoom > 1.05) {
-      touchStartRef.current = null;
-      return;
-    }
-    const touch = e.changedTouches[0];
-    const dx = touch.clientX - touchStartRef.current.x;
-    const dy = touch.clientY - touchStartRef.current.y;
-    const dt = Date.now() - touchStartRef.current.t;
-    touchStartRef.current = null;
+  const handleTouchMove = (e: React.TouchEvent) => {
+    const tr = touchRef.current;
+    if (!tr || e.touches.length !== 1 || zoom > 1.02) return;
+    const t = e.touches[0];
+    const dx = t.clientX - tr.startX;
+    const dy = t.clientY - tr.startY;
 
-    if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4 && dt < 500) {
-      if (dx < 0 && index < items.length - 1) onChangeIndex(index + 1);
-      else if (dx > 0 && index > 0) onChangeIndex(index - 1);
+    if (tr.locked === 'none') {
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+        tr.locked = 'h';
+      } else if (Math.abs(dy) > 10) {
+        tr.locked = 'v';
+      }
+    }
+
+    if (tr.locked === 'h') {
+      let applied = dx;
+      if ((dx > 0 && !prevItem) || (dx < 0 && !nextItem)) {
+        applied = dx * 0.28; // rubber-band damping at boundaries
+      }
+      tr.dx = applied;
+      setOffsetX(applied);
     }
   };
+
+  const handleTouchEnd = () => {
+    const tr = touchRef.current;
+    touchRef.current = null;
+    if (!tr || tr.locked !== 'h') return;
+
+    const stageW = stageRef.current?.clientWidth || window.innerWidth;
+    const dt = Math.max(1, Date.now() - tr.startTime);
+    const velocity = tr.dx / dt; // px/ms
+    const threshold = stageW * 0.2;
+
+    if (tr.dx < -threshold || velocity < -0.35) {
+      if (nextItem) {
+        animateToIndex(index + 1);
+        return;
+      }
+    } else if (tr.dx > threshold || velocity > 0.35) {
+      if (prevItem) {
+        animateToIndex(index - 1);
+        return;
+      }
+    }
+
+    // Spring back to center
+    setAnimating(true);
+    setOffsetX(0);
+    if (commitTimerRef.current) window.clearTimeout(commitTimerRef.current);
+    commitTimerRef.current = window.setTimeout(() => setAnimating(false), 260);
+  };
+
+  const renderSlideMedia = (slideItem: MediaItem, isCurrent: boolean) => (
+    <div className="w-full h-full flex items-center justify-center p-2 sm:p-10">
+      {slideItem.type === 'video' ? (
+        isCurrent ? (
+          <video
+            key={slideItem.id}
+            src={mediaUrl(slideItem.id)}
+            controls
+            autoPlay
+            playsInline
+            className="max-h-full max-w-full rounded-lg shadow-2xl"
+          />
+        ) : (
+          <video
+            key={slideItem.id}
+            src={`${mediaUrl(slideItem.id)}#t=0.5`}
+            preload="metadata"
+            muted
+            playsInline
+            className="max-h-full max-w-full rounded-lg shadow-2xl opacity-90"
+          />
+        )
+      ) : (
+        <img
+          key={slideItem.id}
+          src={mediaUrl(slideItem.id)}
+          alt={slideItem.fileName}
+          draggable={false}
+          onMouseDown={isCurrent ? handleMouseDown : undefined}
+          onClick={isCurrent ? () => setShowChrome((s) => !s) : undefined}
+          onDoubleClick={
+            isCurrent
+              ? (e) => {
+                  e.stopPropagation();
+                  if (zoom > 1) {
+                    setZoom(1);
+                    setPan({ x: 0, y: 0 });
+                  } else {
+                    setZoom(2);
+                  }
+                }
+              : undefined
+          }
+          className={`max-h-full max-w-full object-contain rounded-sm shadow-2xl ${
+            isCurrent
+              ? zoom > 1
+                ? 'cursor-grab active:cursor-grabbing'
+                : 'cursor-zoom-in'
+              : 'pointer-events-none'
+          }`}
+          style={
+            isCurrent
+              ? {
+                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                  transition: dragRef.current.active ? 'none' : 'transform 160ms ease-out',
+                }
+              : undefined
+          }
+        />
+      )}
+    </div>
+  );
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#050608]/95 backdrop-blur-md text-white flex flex-col select-none"
+      className="fixed inset-0 z-50 bg-[#050608]/97 backdrop-blur-md text-white flex flex-col select-none overflow-hidden"
       onWheel={handleWheel}
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
       onMouseLeave={handleMouseUp}
     >
+      {/* Top Slideshow Progress Bar */}
+      {slideshow && item.type !== 'video' && (
+        <div className="absolute top-0 inset-x-0 h-[2px] z-30 bg-white/10">
+          <div
+            key={`${index}-${intervalSec}-${slideshow}`}
+            className="h-full bg-amber-400 animate-slide-progress"
+            style={{ animationDuration: `${intervalSec}s` }}
+          />
+        </div>
+      )}
+
       {/* Top Bar */}
       <div
         className={`absolute top-0 inset-x-0 z-20 flex items-center justify-between px-3 sm:px-6 h-14 bg-gradient-to-b from-black/75 to-transparent transition-opacity duration-200 safe-pt ${
@@ -192,11 +382,13 @@ export function Lightbox({
           {item.type === 'image' && (
             <>
               <button
-                onClick={() => setZoom((z) => {
-                  const nz = Math.max(1, Number((z - 0.5).toFixed(2)));
-                  if (nz === 1) setPan({ x: 0, y: 0 });
-                  return nz;
-                })}
+                onClick={() =>
+                  setZoom((z) => {
+                    const nz = Math.max(1, Number((z - 0.5).toFixed(2)));
+                    if (nz === 1) setPan({ x: 0, y: 0 });
+                    return nz;
+                  })
+                }
                 className="p-2 rounded-full bg-white/10 hover:bg-white/20 cursor-pointer"
                 title="缩小 (-)"
               >
@@ -221,71 +413,67 @@ export function Lightbox({
         </div>
       </div>
 
-      {/* Main Media Stage */}
+      {/* Main 3-Slide Swipe Stage */}
       <div
-        className="flex-1 flex items-center justify-center relative overflow-hidden p-2 sm:p-10"
+        ref={stageRef}
+        className="flex-1 relative overflow-hidden touch-pan-y"
         onClick={(e) => {
           if (e.target === e.currentTarget) setShowChrome((s) => !s);
         }}
         onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
       >
-        {item.type === 'video' ? (
-          <video
-            key={item.id}
-            src={mediaUrl(item.id)}
-            controls
-            autoPlay
-            playsInline
-            className="max-h-full max-w-full rounded-lg shadow-2xl"
-          />
-        ) : (
-          <img
-            key={item.id}
-            src={mediaUrl(item.id)}
-            alt={item.fileName}
-            draggable={false}
-            onMouseDown={handleMouseDown}
-            onClick={() => setShowChrome((s) => !s)}
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              if (zoom > 1) {
-                setZoom(1);
-                setPan({ x: 0, y: 0 });
-              } else {
-                setZoom(2);
-              }
-            }}
-            className={`max-h-full max-w-full object-contain rounded-sm shadow-2xl transition-transform duration-150 ${
-              zoom > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in'
-            }`}
-            style={{
-              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-            }}
-          />
-        )}
+        <div
+          className="absolute inset-0 will-change-transform"
+          style={{
+            transform: `translate3d(${offsetX}px, 0, 0)`,
+            transition: animating ? 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
+          }}
+        >
+          {prevItem && (
+            <div
+              className="absolute inset-0"
+              style={{ transform: `translate3d(calc(-100% - ${SLIDE_GAP}px), 0, 0)` }}
+            >
+              {renderSlideMedia(prevItem, false)}
+            </div>
+          )}
 
-        {/* Prev / Next Arrows */}
-        {index > 0 && (
+          <div className="absolute inset-0">{renderSlideMedia(item, true)}</div>
+
+          {nextItem && (
+            <div
+              className="absolute inset-0"
+              style={{ transform: `translate3d(calc(100% + ${SLIDE_GAP}px), 0, 0)` }}
+            >
+              {renderSlideMedia(nextItem, false)}
+            </div>
+          )}
+        </div>
+
+        {/* Desktop Prev / Next Arrows */}
+        {prevItem && (
           <button
             onClick={(e) => {
               e.stopPropagation();
-              onChangeIndex(index - 1);
+              animateToIndex(index - 1);
             }}
-            className={`hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/45 hover:bg-black/75 border border-white/15 backdrop-blur-md items-center justify-center cursor-pointer transition-opacity ${
+            className={`hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 z-10 w-11 h-11 rounded-full bg-black/45 hover:bg-black/75 border border-white/15 backdrop-blur-md items-center justify-center cursor-pointer transition-opacity ${
               showChrome ? 'opacity-100' : 'opacity-0'
             }`}
           >
             <ChevronLeft className="w-6 h-6" />
           </button>
         )}
-        {index < items.length - 1 && (
+        {nextItem && (
           <button
             onClick={(e) => {
               e.stopPropagation();
-              onChangeIndex(index + 1);
+              animateToIndex(index + 1);
             }}
-            className={`hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/45 hover:bg-black/75 border border-white/15 backdrop-blur-md items-center justify-center cursor-pointer transition-opacity ${
+            className={`hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 z-10 w-11 h-11 rounded-full bg-black/45 hover:bg-black/75 border border-white/15 backdrop-blur-md items-center justify-center cursor-pointer transition-opacity ${
               showChrome ? 'opacity-100' : 'opacity-0'
             }`}
           >
@@ -320,25 +508,29 @@ export function Lightbox({
               </button>
             )}
 
-            <button
-              onClick={() => setSlideshow((s) => !s)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer ${
-                slideshow ? 'bg-amber-500 text-black' : 'bg-white/15 hover:bg-white/25 text-white'
-              }`}
-              title="自动幻灯片 (Space)"
-            >
-              {slideshow ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{slideshow ? `${intervalSec}s` : '轮播'}</span>
-            </button>
-
-            {slideshow && (
+            <div className="flex items-center rounded-full bg-white/15 backdrop-blur-md overflow-hidden">
               <button
-                onClick={() => setIntervalSec((s) => (s === 3 ? 5 : s === 5 ? 8 : 3))}
-                className="px-2 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[11px] tabular-nums cursor-pointer"
+                onClick={() => setSlideshow((s) => !s)}
+                className={`flex items-center gap-1.5 pl-3 pr-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+                  slideshow ? 'bg-amber-500 text-black' : 'hover:bg-white/10 text-white'
+                }`}
+                title="自动轮播 (Space)"
+              >
+                {slideshow ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                <span>{slideshow ? '轮播中' : '轮播'}</span>
+              </button>
+              <button
+                onClick={cycleInterval}
+                className={`px-2.5 py-1.5 text-[11px] tabular-nums font-medium cursor-pointer border-l transition-colors ${
+                  slideshow
+                    ? 'bg-amber-500/85 border-black/15 text-black hover:bg-amber-400'
+                    : 'border-white/15 text-white/85 hover:bg-white/10'
+                }`}
+                title="切换轮播间隔 (2→3→5→8→12秒)"
               >
                 {intervalSec}s
               </button>
-            )}
+            </div>
 
             <button
               onClick={() => onToggleFavorite(item)}
