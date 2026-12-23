@@ -17,6 +17,20 @@ export function mediaUrl(id: string): string {
   return `/api/media/${encodeURIComponent(id)}`;
 }
 
+export function downloadUrl(id: string): string {
+  return `/api/media/${encodeURIComponent(id)}?download=1`;
+}
+
+export function triggerMediaDownload(item: { id: string; fileName: string }): void {
+  const a = document.createElement('a');
+  a.href = downloadUrl(item.id);
+  a.download = item.fileName;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
 export function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;

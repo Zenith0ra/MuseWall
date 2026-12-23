@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Download,
   Heart,
   Pause,
   Play,
@@ -10,7 +12,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { formatBytes, mediaUrl } from '../api';
+import { formatBytes, mediaUrl, triggerMediaDownload } from '../api';
 import type { LibraryInfo, MediaItem } from '../types';
 
 const SLIDESHOW_INTERVALS = [2, 3, 5, 8, 12];
@@ -48,6 +50,14 @@ export function Lightbox({
   const [showChrome, setShowChrome] = useState(true);
   const [slideshow, setSlideshow] = useState(false);
   const [intervalSec, setIntervalSec] = useState<number>(() => readSavedInterval());
+  const [savedFeedback, setSavedFeedback] = useState(false);
+
+  const handleDownload = useCallback(() => {
+    if (!item) return;
+    triggerMediaDownload(item);
+    setSavedFeedback(true);
+    window.setTimeout(() => setSavedFeedback(false), 1600);
+  }, [item]);
 
   // 3-slide smooth horizontal swipe state
   const stageRef = useRef<HTMLDivElement>(null);
@@ -155,6 +165,9 @@ export function Lightbox({
         setSlideshow((s) => !s);
       } else if (e.key === 'f' || e.key === 'F') {
         if (item) onToggleFavorite(item);
+      } else if (e.key === 's' || e.key === 'S') {
+        e.preventDefault();
+        handleDownload();
       } else if (e.key === '+' || e.key === '=') {
         setZoom((z) => Math.min(4, Number((z + 0.35).toFixed(2))));
       } else if (e.key === '-') {
@@ -167,7 +180,7 @@ export function Lightbox({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [index, item, animateToIndex, onClose, onToggleFavorite]);
+  }, [index, item, animateToIndex, onClose, onToggleFavorite, handleDownload]);
 
   if (!item) return null;
   const lib = librariesById.get(item.libraryId);
@@ -531,6 +544,19 @@ export function Lightbox({
                 {intervalSec}s
               </button>
             </div>
+
+            <button
+              onClick={handleDownload}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-xs font-medium cursor-pointer"
+              title="保存到本地 (S)"
+            >
+              {savedFeedback ? (
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <Download className="w-3.5 h-3.5 text-white" />
+              )}
+              <span className="hidden sm:inline">{savedFeedback ? '已开始下载' : '保存'}</span>
+            </button>
 
             <button
               onClick={() => onToggleFavorite(item)}

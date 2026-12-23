@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Heart, Maximize2, Minimize2, Smartphone } from 'lucide-react';
-import { fetchFolderItems, mediaUrl } from '../api';
+import { ArrowLeft, Download, Heart, Maximize2, Minimize2, Smartphone } from 'lucide-react';
+import { fetchFolderItems, mediaUrl, triggerMediaDownload } from '../api';
 import type { MediaItem } from '../types';
 
 interface StripReaderProps {
@@ -125,17 +125,27 @@ export function StripReader({ libraryId, folderPath, folderName, onClose, onTogg
                     className="w-full h-auto block"
                   />
                 )}
-                <button
-                  onClick={() => {
-                    onToggleFavorite(item);
-                    setItems((prev) =>
-                      prev.map((p) => (p.id === item.id ? { ...p, isFavorite: !p.isFavorite } : p))
-                    );
-                  }}
-                  className="absolute top-3 right-3 w-9 h-9 rounded-full bg-black/55 backdrop-blur-md flex items-center justify-center opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
-                >
-                  <Heart className={`w-4 h-4 ${item.isFavorite ? 'fill-rose-500 text-rose-500' : 'text-white'}`} />
-                </button>
+                <div className="absolute top-3 right-3 flex items-center gap-2 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                  <button
+                    onClick={() => triggerMediaDownload(item)}
+                    className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md flex items-center justify-center cursor-pointer"
+                    title="保存到本地"
+                  >
+                    <Download className="w-4 h-4 text-white" />
+                  </button>
+                  <button
+                    onClick={() => {
+                      onToggleFavorite(item);
+                      setItems((prev) =>
+                        prev.map((p) => (p.id === item.id ? { ...p, isFavorite: !p.isFavorite } : p))
+                      );
+                    }}
+                    className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md flex items-center justify-center cursor-pointer"
+                    title={item.isFavorite ? '取消收藏' : '收藏'}
+                  >
+                    <Heart className={`w-4 h-4 ${item.isFavorite ? 'fill-rose-500 text-rose-500' : 'text-white'}`} />
+                  </button>
+                </div>
               </div>
             ))}
             {items.length === 0 && (

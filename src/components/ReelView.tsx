@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
+  Check,
+  Download,
   Heart,
   Maximize2,
   Palette,
@@ -11,7 +13,7 @@ import {
   Shuffle,
   X,
 } from 'lucide-react';
-import { mediaUrl, thumbUrl } from '../api';
+import { mediaUrl, thumbUrl, triggerMediaDownload } from '../api';
 import type { LibraryInfo, MediaItem } from '../types';
 
 export type ReelStyleId = 'scrapbook' | 'vinyl' | 'magazine' | 'polaroid' | 'film' | 'gallery';
@@ -104,6 +106,7 @@ export function ReelView({
   const [autoPlay, setAutoPlay] = useState(false);
   const [autoSec, setAutoSec] = useState<number>(() => readSavedAutoSec());
   const [bursts, setBursts] = useState<HeartBurstItem[]>([]);
+  const [savedFeedback, setSavedFeedback] = useState(false);
   const tapTimerRef = useRef<number | null>(null);
   const lastTapRef = useRef<{ t: number; x: number; y: number } | null>(null);
   const burstSeqRef = useRef(0);
@@ -465,6 +468,27 @@ export function ReelView({
             </div>
             <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-white leading-none">
               场景
+            </span>
+          </button>
+
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              triggerMediaDownload(activeItem);
+              setSavedFeedback(true);
+              window.setTimeout(() => setSavedFeedback(false), 1600);
+            }}
+            className="flex flex-col items-center gap-1 cursor-pointer active:scale-90 transition-transform"
+          >
+            <div className={`w-10 h-10 sm:w-11 sm:h-11 rounded-full backdrop-blur-md border flex items-center justify-center shadow-lg ${dockPillCls}`}>
+              {savedFeedback ? (
+                <Check className="w-5 h-5 text-emerald-400" />
+              ) : (
+                <Download className="w-5 h-5 text-white" />
+              )}
+            </div>
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-white leading-none">
+              {savedFeedback ? '下载中' : '保存'}
             </span>
           </button>
 
