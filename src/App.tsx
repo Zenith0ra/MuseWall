@@ -398,12 +398,20 @@ export default function App() {
   }
 
   const isMobileReel = !activeLibraryId && mainTab === 'reel';
+  const showBoardBg = Boolean(feedContext) && !isMobileReel;
+  const boardBgClass = showBoardBg
+    ? boardStyle === 'polaroid'
+      ? 'board-bg-polaroid'
+      : boardStyle === 'seamless'
+      ? 'board-bg-seamless'
+      : 'board-bg-dynamic'
+    : 'board-bg-dynamic';
 
   return (
-    <div className="min-h-screen flex flex-col pb-20 md:pb-8 gallery-atmosphere">
-      {/* Top Frosted Header (acts as integrated frameless titlebar in Electron) */}
+    <div className={`min-h-screen flex flex-col pb-20 md:pb-8 transition-colors duration-300 ${boardBgClass}`}>
+      {/* Fixed Top Frosted Header (stays pinned on scroll & doubles as Electron titlebar) */}
       <header
-        className={`sticky top-0 z-30 glass-panel border-b safe-pt ${
+        className={`fixed top-0 inset-x-0 z-30 glass-panel border-b safe-pt ${
           isElectron ? 'app-drag' : ''
         } ${isMobileReel ? 'hidden md:block' : ''}`}
       >
@@ -540,7 +548,11 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-[1800px] w-full mx-auto px-3 sm:px-6 pt-3 sm:pt-4 space-y-4">
+      <main
+        className={`flex-1 max-w-[1800px] w-full mx-auto px-3 sm:px-6 space-y-4 ${
+          isMobileReel ? 'md:pt-[72px]' : 'pt-[68px] sm:pt-[72px]'
+        }`}
+      >
         {/* === Inside a Specific Library === */}
         {activeLibrary ? (
           <>
