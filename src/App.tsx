@@ -432,6 +432,7 @@ export default function App() {
   }
 
   const isMobileReel = !activeLibraryId && mainTab === 'reel';
+  const isDiscoveryPinned = !activeLibraryId && mainTab === 'discovery';
   const showBoardBg = Boolean(feedContext) && !isMobileReel;
   const boardBgClass = showBoardBg
     ? boardStyle === 'polaroid'
@@ -443,9 +444,9 @@ export default function App() {
 
   return (
     <div className={`min-h-screen flex flex-col pb-20 md:pb-8 transition-colors duration-300 ${boardBgClass}`}>
-      {/* Fixed Top Frosted Header (stays pinned on scroll & doubles as Electron titlebar) */}
+      {/* Fixed Solid Top Header (opaque, stays pinned on scroll & doubles as Electron titlebar) */}
       <header
-        className={`fixed top-0 inset-x-0 z-30 glass-panel border-b safe-pt ${
+        className={`fixed top-0 inset-x-0 z-30 solid-header border-b safe-pt ${
           isElectron ? 'app-drag' : ''
         } ${isMobileReel ? 'hidden md:block' : ''}`}
       >
@@ -584,7 +585,11 @@ export default function App() {
       {/* Main Content */}
       <main
         className={`flex-1 max-w-[1800px] w-full mx-auto px-3 sm:px-6 space-y-4 ${
-          isMobileReel ? 'md:pt-[72px]' : 'pt-[68px] sm:pt-[72px]'
+          isMobileReel
+            ? 'md:pt-[72px]'
+            : isDiscoveryPinned
+            ? 'pt-[116px] sm:pt-[120px]'
+            : 'pt-[68px] sm:pt-[72px]'
         }`}
       >
         {/* === Inside a Specific Library === */}
@@ -890,22 +895,25 @@ export default function App() {
         ) : (
           /* === Discovery Home Feed === */
           <div className="space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <LibraryPicker
-                libraries={libraries}
-                open={libraryPickerOpen}
-                onOpenChange={setPickerOpen}
-                onSelectLibrary={(id) => enterLibrary(id, 'random', true)}
-                onOpenHub={() => goMainTab('hub', true)}
-              />
+            {/* Fixed Solid Sub-bar: LibraryPicker + Board Style Toolbar */}
+            <div className="fixed top-14 inset-x-0 z-20 solid-header border-b">
+              <div className="max-w-[1800px] mx-auto px-3 sm:px-6 h-12 flex items-center justify-between gap-2">
+                <LibraryPicker
+                  libraries={libraries}
+                  open={libraryPickerOpen}
+                  onOpenChange={setPickerOpen}
+                  onSelectLibrary={(id) => enterLibrary(id, 'random', true)}
+                  onOpenHub={() => goMainTab('hub', true)}
+                />
 
-              <FeedToolbar
-                density={density}
-                onChangeDensity={setDensity}
-                boardStyle={boardStyle}
-                onChangeBoardStyle={setBoardStyle}
-                total={feedTotal}
-              />
+                <FeedToolbar
+                  density={density}
+                  onChangeDensity={setDensity}
+                  boardStyle={boardStyle}
+                  onChangeBoardStyle={setBoardStyle}
+                  total={feedTotal}
+                />
+              </div>
             </div>
 
             <MasonryGrid
