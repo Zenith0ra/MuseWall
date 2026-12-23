@@ -151,12 +151,12 @@ export function FolderShelf({
 
           {directItems.length > 0 && (
             <div className="pt-2">
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 sm:gap-3">
+              <div className="columns-2 sm:columns-3 md:columns-4 lg:columns-5 gap-2.5 sm:gap-3 space-y-2.5 sm:space-y-3">
                 {directItems.map((item, idx) => (
                   <div
                     key={item.id}
                     onClick={() => onSelectDirectItem(item, directItems, idx)}
-                    className="group relative aspect-[3/4] rounded-xl overflow-hidden cursor-pointer border"
+                    className="group relative break-inside-avoid rounded-xl overflow-hidden cursor-pointer border"
                     style={{ background: 'var(--bg-card)', borderColor: 'var(--border)' }}
                   >
                     {item.type === 'video' ? (
@@ -165,14 +165,14 @@ export function FolderShelf({
                         preload="metadata"
                         muted
                         playsInline
-                        className="w-full h-full object-cover"
+                        className="w-full h-auto block object-contain"
                       />
                     ) : (
                       <img
                         src={thumbUrl(item.id, 520, item.mtimeMs)}
                         alt={item.fileName}
                         loading="lazy"
-                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        className="w-full h-auto block object-contain transition-transform duration-300 group-hover:scale-[1.03]"
                       />
                     )}
                     <div className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity">

@@ -100,7 +100,7 @@ export function MasonryGrid({
       }
       const w = item.width > 0 ? item.width : 4;
       const h = item.height > 0 ? item.height : 3;
-      const ratio = Math.max(0.45, Math.min(2.3, h / w));
+      const ratio = h / w;
       colItems[best].push({ item, index: localIdx + indexOffset });
       colHeights[best] += ratio + (boardStyle === 'polaroid' ? 0.22 : 0.05);
     });
@@ -145,9 +145,8 @@ export function MasonryGrid({
             >
               {col.map(({ item, index }) => {
                 const lib = librariesById.get(item.libraryId);
-                const w = item.width > 0 ? item.width : 4;
-                const h = item.height > 0 ? item.height : 3;
-                const clampedRatio = Math.max(0.45, Math.min(2.25, h / w));
+                const exactAspect =
+                  item.width > 0 && item.height > 0 ? `${item.width} / ${item.height}` : undefined;
                 const accent = lib?.accent || '#f59e0b';
 
                 if (boardStyle === 'polaroid') {
@@ -168,7 +167,7 @@ export function MasonryGrid({
                       )}
                       <div
                         className="relative w-full overflow-hidden rounded-[2px] bg-[#1e1b18]"
-                        style={{ aspectRatio: `1 / ${clampedRatio}` }}
+                        style={exactAspect ? { aspectRatio: exactAspect } : undefined}
                       >
                         {item.type === 'video' ? (
                           <video
@@ -176,7 +175,7 @@ export function MasonryGrid({
                             preload="metadata"
                             muted
                             playsInline
-                            className="w-full h-full object-cover"
+                            className="w-full h-auto block object-contain"
                           />
                         ) : (
                           <img
@@ -184,7 +183,7 @@ export function MasonryGrid({
                             alt={item.fileName}
                             loading="lazy"
                             decoding="async"
-                            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+                            className="w-full h-auto block object-contain transition-transform duration-500 group-hover:scale-[1.03]"
                           />
                         )}
                         {item.type === 'video' && (
@@ -234,7 +233,7 @@ export function MasonryGrid({
                     } group relative overflow-hidden ${radiusCls} cursor-pointer select-none animate-card-in`}
                     style={{
                       background: 'var(--bg-card)',
-                      aspectRatio: `1 / ${clampedRatio}`,
+                      ...(exactAspect ? { aspectRatio: exactAspect } : undefined),
                       ...(boardStyle === 'dynamic'
                         ? {
                             ['--card-tilt' as string]: `${tilt}deg`,
@@ -249,7 +248,7 @@ export function MasonryGrid({
                         preload="metadata"
                         muted
                         playsInline
-                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+                        className="w-full h-auto block object-contain transition-transform duration-500 group-hover:scale-[1.03]"
                       />
                     ) : (
                       <img
@@ -257,7 +256,7 @@ export function MasonryGrid({
                         alt={item.fileName}
                         loading="lazy"
                         decoding="async"
-                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+                        className="w-full h-auto block object-contain transition-transform duration-500 group-hover:scale-[1.03]"
                       />
                     )}
 
