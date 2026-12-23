@@ -734,7 +734,7 @@ function ExhibitionScene({
           />
 
           <div className="absolute inset-x-3.5 bottom-2.5 flex items-center justify-between text-[#5b4d3e]">
-            <span className="text-[11px] font-serif italic tracking-wide truncate max-w-[72%]">
+            <span className="text-[11px] font-serif italic tracking-wide truncate max-w-[72%] pr-1.5 leading-snug">
               ✦ {subtitle}
             </span>
             <span className="text-[10px] font-mono opacity-65 tabular-nums">No.{num}</span>
@@ -875,7 +875,7 @@ function ExhibitionScene({
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/[0.06] to-white/[0.12]" />
         </div>
         <div className="absolute inset-x-4 bottom-3.5 flex items-baseline justify-between text-[#3a342e]">
-          <span className="text-xs font-serif italic truncate max-w-[70%]">{subtitle}</span>
+          <span className="text-xs font-serif italic truncate max-w-[70%] pr-1.5 leading-snug">{subtitle}</span>
           <span className="text-[9px] font-mono tracking-[0.16em] text-[#7a7168] shrink-0">
             SX-70 · {num}
           </span>

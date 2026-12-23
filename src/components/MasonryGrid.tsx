@@ -208,7 +208,7 @@ export function MasonryGrid({
                         </button>
                       </div>
                       <div className="absolute inset-x-2 bottom-1.5 flex items-center justify-between text-[#52463a]">
-                        <span className="text-[10px] font-serif italic truncate max-w-[78%]">
+                        <span className="text-[10px] font-serif italic truncate max-w-[78%] pr-1.5 leading-snug">
                           {item.folderPath ? item.folderName : lib?.name || ''}
                         </span>
                         <span
