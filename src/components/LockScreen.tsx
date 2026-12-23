@@ -38,7 +38,7 @@ export function LockScreen({ onUnlocked }: LockScreenProps) {
       >
         <div className="flex flex-col items-center text-center gap-2.5">
           <div className="relative">
-            <img src="/icon.svg" alt="MuseWall" className="w-14 h-14 rounded-2xl shadow-lg" />
+            <img src="/icon.png?v=2" alt="MuseWall" className="w-14 h-14 rounded-2xl shadow-lg object-cover bg-white" />
             <div className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-amber-500 text-black flex items-center justify-center shadow">
               <Lock className="w-3.5 h-3.5" />
             </div>

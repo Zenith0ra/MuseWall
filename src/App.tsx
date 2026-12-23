@@ -480,7 +480,7 @@ export default function App() {
               onClick={() => goMainTab('discovery')}
               className="flex items-center gap-2 cursor-pointer"
             >
-              <img src="/icon.svg" alt="MuseWall" className="w-7 h-7 rounded-lg" />
+              <img src="/icon.png?v=2" alt="MuseWall" className="w-7 h-7 rounded-lg object-cover bg-white" />
               <span className="font-semibold tracking-tight text-sm sm:text-base whitespace-nowrap">
                 Muse<span style={{ color: 'var(--accent)' }}>Wall</span>
               </span>
