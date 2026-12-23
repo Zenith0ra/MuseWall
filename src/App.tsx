@@ -11,6 +11,7 @@ import {
   Sliders,
   Sparkles,
   Sun,
+  Upload,
   X,
 } from 'lucide-react';
 import { fetchAuthStatus, fetchBootstrap, fetchFeed, logoutSession, thumbUrl, toggleFavorite, updateConfig } from './api';
@@ -22,6 +23,7 @@ import { MasonryGrid } from './components/MasonryGrid';
 import { ReelView } from './components/ReelView';
 import { SettingsView } from './components/SettingsView';
 import { StripReader } from './components/StripReader';
+import { UploadModal } from './components/UploadModal';
 import type {
   AppConfig,
   BoardStyle,
@@ -84,12 +86,14 @@ export default function App() {
 
   // Modals / Overlays
   const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [lightboxState, setLightboxState] = useState<{ items: MediaItem[]; index: number } | null>(null);
   const [stripState, setStripState] = useState<{ libraryId: string; folderPath: string; folderName: string } | null>(null);
 
   // History back-button management (Android back gesture / hardware back)
   const ignoreNextPopRef = useRef(false);
   const navStateRef = useRef({
+    uploadOpen,
     lightboxState,
     stripState,
     libraryPickerOpen,
@@ -98,6 +102,7 @@ export default function App() {
     mainTab,
   });
   navStateRef.current = {
+    uploadOpen,
     lightboxState,
     stripState,
     libraryPickerOpen,
@@ -124,6 +129,10 @@ export default function App() {
         return;
       }
       const s = navStateRef.current;
+      if (s.uploadOpen) {
+        setUploadOpen(false);
+        return;
+      }
       if (s.lightboxState) {
         setLightboxState(null);
         return;
@@ -185,6 +194,16 @@ export default function App() {
       pushHistoryLayer('strip');
     }
   }, [pushHistoryLayer]);
+
+  const openUpload = useCallback(() => {
+    setUploadOpen(true);
+    pushHistoryLayer('upload');
+  }, [pushHistoryLayer]);
+
+  const closeUpload = useCallback(() => {
+    setUploadOpen(false);
+    popHistoryLayerIfMatches('upload');
+  }, [popHistoryLayerIfMatches]);
 
   const closeStrip = useCallback(() => {
     setStripState(null);
@@ -548,6 +567,16 @@ export default function App() {
 
           {/* Right Actions */}
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={openUpload}
+              className="w-9 h-9 rounded-full flex items-center justify-center border hover:bg-white/10 transition-colors cursor-pointer"
+              style={{ borderColor: 'var(--border)' }}
+              title="上传图片 / 视频"
+              aria-label="上传"
+            >
+              <Upload className="w-4 h-4" />
+            </button>
+
             <button
               onClick={handleShuffle}
               className="flex items-center gap-1.5 px-2.5 sm:px-3 h-9 rounded-full bg-amber-500 hover:bg-amber-400 text-black text-xs font-semibold transition-transform active:scale-95 cursor-pointer"
@@ -1005,6 +1034,22 @@ export default function App() {
           folderName={stripState.folderName}
           onClose={closeStrip}
           onToggleFavorite={handleToggleFavorite}
+        />
+      )}
+
+      {uploadOpen && (
+        <UploadModal
+          libraries={libraries}
+          initialLibraryId={activeLibraryId}
+          initialSubPath={folderPrefix}
+          onClose={closeUpload}
+          onUploaded={(res) => {
+            setLibraries(res.libraries);
+            setTotalItems(res.totalItems);
+            if (feedContext) {
+              setSeed(makeRandomSeed());
+            }
+          }}
         />
       )}
     </div>

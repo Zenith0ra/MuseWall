@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import express from 'express';
-import { loadConfig, saveConfig, PROJECT_ROOT } from './config.mjs';
+import multer from 'multer';
+import { loadConfig, saveConfig, PROJECT_ROOT, DATA_DIR } from './config.mjs';
 import { scanAllMedia, enrichDimensionsAsync, toPublicItem, IMAGE_EXTS, VIDEO_EXTS } from './scanner.mjs';
 import { FeedSampler, computeEffectivePercentages, createRng } from './sampler.mjs';
 import { getOrCreateThumb } from './thumbs.mjs';
@@ -637,6 +638,175 @@ app.post('/api/rescan', async (_req, res) => {
     scanDurationMs: indexData.durationMs,
     scannedAt: indexData.scannedAt,
   });
+});
+
+const TMP_UPLOAD_DIR = path.join(DATA_DIR, 'tmp-uploads');
+fs.mkdirSync(TMP_UPLOAD_DIR, { recursive: true });
+
+const upload = multer({
+  dest: TMP_UPLOAD_DIR,
+  limits: {
+    files: 100,
+    fileSize: 200 * 1024 * 1024, // 200MB per file
+  },
+});
+
+function resolveLibAbsPath(libPath) {
+  if (!libPath) return '';
+  if (path.isAbsolute(libPath)) return path.resolve(libPath);
+  return path.resolve(config.rootDir, libPath);
+}
+
+function isPathInside(childPath, parentDir) {
+  const normChild = path.resolve(childPath).replace(/\\/g, '/').toLowerCase();
+  const normParent = path.resolve(parentDir).replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');
+  return normChild === normParent || normChild.startsWith(normParent + '/');
+}
+
+function sanitizeSegment(seg) {
+  return String(seg || '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/\.+$/g, '')
+    .trim();
+}
+
+function sanitizeFilename(rawName) {
+  const base = path.basename(String(rawName || '').replace(/\\/g, '/'));
+  const ext = path.extname(base).toLowerCase();
+  if (!IMAGE_EXTS.has(ext) && !VIDEO_EXTS.has(ext)) return null;
+  const stem = base
+    .slice(0, base.length - ext.length)
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .trim()
+    .slice(0, 120);
+  return `${stem || 'upload'}${ext}`;
+}
+
+function resolveUniqueFilePath(dir, fileName) {
+  const ext = path.extname(fileName);
+  const stem = fileName.slice(0, fileName.length - ext.length);
+  let candidate = path.join(dir, fileName);
+  let i = 1;
+  while (fs.existsSync(candidate)) {
+    candidate = path.join(dir, `${stem}_${i}${ext}`);
+    i += 1;
+  }
+  return candidate;
+}
+
+function moveFileSafe(src, dest) {
+  try {
+    fs.renameSync(src, dest);
+  } catch (err) {
+    if (err && err.code === 'EXDEV') {
+      fs.copyFileSync(src, dest);
+      fs.unlinkSync(src);
+    } else {
+      throw err;
+    }
+  }
+}
+
+// Multi-file upload into any library root, existing subfolder, or new subfolder
+app.post('/api/upload', upload.array('files', 100), async (req, res) => {
+  const files = Array.isArray(req.files) ? req.files : [];
+  try {
+    if (files.length === 0) {
+      return res.status(400).json({ error: '请先选择要上传的图片或视频' });
+    }
+
+    const libraryId = String(req.body?.libraryId || '').trim();
+    const lib =
+      config.libraries.find((l) => l.id === libraryId) ||
+      indexData.libraries.find((l) => l.id === libraryId);
+    if (!lib) {
+      return res.status(404).json({ error: '未找到目标图库' });
+    }
+
+    const libAbsPath = resolveLibAbsPath(lib.path);
+    if (!libAbsPath) {
+      return res.status(400).json({ error: '目标图库路径无效' });
+    }
+
+    const rawSubPath = String(req.body?.subPath || '').replace(/\\/g, '/').trim();
+    const subParts = rawSubPath ? rawSubPath.split('/').filter(Boolean) : [];
+    for (const seg of subParts) {
+      if (seg === '.' || seg === '..' || seg.includes('..')) {
+        return res.status(400).json({ error: '非法的子文件夹路径' });
+      }
+    }
+
+    const rawNewFolder = String(req.body?.newFolder || '').trim();
+    const safeNewFolder = rawNewFolder ? sanitizeSegment(rawNewFolder) : '';
+    if (rawNewFolder && (safeNewFolder === '.' || safeNewFolder === '..' || rawNewFolder.includes('/') || rawNewFolder.includes('\\'))) {
+      return res.status(400).json({ error: '新建文件夹名称不合法' });
+    }
+
+    const allSegs = [...subParts];
+    if (safeNewFolder) allSegs.push(safeNewFolder);
+
+    const targetDir = allSegs.length > 0 ? path.resolve(libAbsPath, ...allSegs) : libAbsPath;
+    if (!isPathInside(targetDir, libAbsPath)) {
+      return res.status(400).json({ error: '目标目录超出图库允许范围' });
+    }
+
+    fs.mkdirSync(targetDir, { recursive: true });
+
+    let utf8Names = [];
+    if (req.body?.fileNames) {
+      try {
+        const parsed = JSON.parse(req.body.fileNames);
+        if (Array.isArray(parsed)) utf8Names = parsed.map((n) => String(n || ''));
+      } catch {
+        // ignore invalid metadata
+      }
+    }
+
+    const savedFiles = [];
+    let skippedCount = 0;
+
+    for (let i = 0; i < files.length; i += 1) {
+      const f = files[i];
+      const rawName = utf8Names[i] || Buffer.from(f.originalname || '', 'latin1').toString('utf8');
+      const cleanName = sanitizeFilename(rawName);
+      if (!cleanName) {
+        skippedCount += 1;
+        continue;
+      }
+      const destPath = resolveUniqueFilePath(targetDir, cleanName);
+      moveFileSafe(f.path, destPath);
+      savedFiles.push(path.basename(destPath));
+    }
+
+    if (savedFiles.length === 0) {
+      return res.status(400).json({ error: '没有支持的图片或视频文件（已跳过不支持的格式）' });
+    }
+
+    await runRescan();
+
+    res.json({
+      ok: true,
+      uploadedCount: savedFiles.length,
+      skippedCount,
+      libraryId: lib.id,
+      targetSubPath: allSegs.join('/'),
+      savedFiles,
+      libraries: buildLibraryPayload(),
+      totalItems: indexData.totalItems,
+    });
+  } catch (err) {
+    console.error('[upload] Error:', err.message);
+    res.status(500).json({ error: err.message || '上传失败' });
+  } finally {
+    // Ensure all temporary files are cleaned up
+    for (const f of files) {
+      try {
+        if (f?.path && fs.existsSync(f.path)) fs.unlinkSync(f.path);
+      } catch {
+        // ignore
+      }
+    }
+  }
 });
 
 // Helper to browse subdirectories for adding custom libraries
