@@ -72,9 +72,139 @@ export default function App() {
   const feedReqIdRef = useRef(0);
 
   // Modals / Overlays
+  const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [lightboxState, setLightboxState] = useState<{ items: MediaItem[]; index: number } | null>(null);
   const [stripState, setStripState] = useState<{ libraryId: string; folderPath: string; folderName: string } | null>(null);
+
+  // History back-button management (Android back gesture / hardware back)
+  const ignoreNextPopRef = useRef(false);
+  const navStateRef = useRef({
+    lightboxState,
+    stripState,
+    settingsOpen,
+    libraryPickerOpen,
+    activeLibraryId,
+    folderPrefix,
+    mainTab,
+  });
+  navStateRef.current = {
+    lightboxState,
+    stripState,
+    settingsOpen,
+    libraryPickerOpen,
+    activeLibraryId,
+    folderPrefix,
+    mainTab,
+  };
+
+  const pushHistoryLayer = useCallback((layer: string) => {
+    window.history.pushState({ musewallLayer: layer }, '');
+  }, []);
+
+  const popHistoryLayerIfMatches = useCallback((layer: string) => {
+    if (window.history.state?.musewallLayer === layer) {
+      ignoreNextPopRef.current = true;
+      window.history.back();
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (ignoreNextPopRef.current) {
+        ignoreNextPopRef.current = false;
+        return;
+      }
+      const s = navStateRef.current;
+      if (s.lightboxState) {
+        setLightboxState(null);
+        return;
+      }
+      if (s.stripState) {
+        setStripState(null);
+        return;
+      }
+      if (s.settingsOpen) {
+        setSettingsOpen(false);
+        return;
+      }
+      if (s.libraryPickerOpen) {
+        setLibraryPickerOpen(false);
+        return;
+      }
+      if (s.activeLibraryId && s.folderPrefix) {
+        const parts = s.folderPrefix.split('/').filter(Boolean);
+        parts.pop();
+        setFolderPrefix(parts.join('/'));
+        return;
+      }
+      if (s.activeLibraryId) {
+        setActiveLibraryId(null);
+        setFolderPrefix('');
+        return;
+      }
+      if (s.mainTab !== 'discovery') {
+        setMainTab('discovery');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const setPickerOpen = useCallback((nextOpen: boolean) => {
+    if (nextOpen) {
+      setLibraryPickerOpen(true);
+      pushHistoryLayer('picker');
+    } else {
+      setLibraryPickerOpen(false);
+      popHistoryLayerIfMatches('picker');
+    }
+  }, [pushHistoryLayer, popHistoryLayerIfMatches]);
+
+  const openLightbox = useCallback((items: MediaItem[], index: number) => {
+    setLightboxState({ items, index });
+    pushHistoryLayer('lightbox');
+  }, [pushHistoryLayer]);
+
+  const closeLightbox = useCallback(() => {
+    setLightboxState(null);
+    popHistoryLayerIfMatches('lightbox');
+  }, [popHistoryLayerIfMatches]);
+
+  const openStrip = useCallback((libraryId: string, folderPath: string, folderName: string, replaceFromLightbox = false) => {
+    if (replaceFromLightbox) {
+      setLightboxState(null);
+      setStripState({ libraryId, folderPath, folderName });
+      window.history.replaceState({ musewallLayer: 'strip' }, '');
+    } else {
+      setStripState({ libraryId, folderPath, folderName });
+      pushHistoryLayer('strip');
+    }
+  }, [pushHistoryLayer]);
+
+  const closeStrip = useCallback(() => {
+    setStripState(null);
+    popHistoryLayerIfMatches('strip');
+  }, [popHistoryLayerIfMatches]);
+
+  const openSettings = useCallback(() => {
+    setSettingsOpen(true);
+    pushHistoryLayer('settings');
+  }, [pushHistoryLayer]);
+
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false);
+    popHistoryLayerIfMatches('settings');
+  }, [popHistoryLayerIfMatches]);
+
+  const handleFolderPrefixChange = useCallback((nextPrefix: string) => {
+    setFolderPrefix((prev) => {
+      if (nextPrefix.length > prev.length && (!prev || nextPrefix.startsWith(prev + '/'))) {
+        pushHistoryLayer('folder');
+      }
+      return nextPrefix;
+    });
+  }, [pushHistoryLayer]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -189,17 +319,29 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const enterLibrary = (id: string, tab: LibraryViewTab = 'random') => {
+  const enterLibrary = (id: string, tab: LibraryViewTab = 'random', fromPicker = false) => {
     setActiveLibraryId(id);
     setLibraryTab(tab);
     setFolderPrefix('');
+    if (fromPicker) {
+      setLibraryPickerOpen(false);
+      window.history.replaceState({ musewallLayer: 'library' }, '');
+    } else {
+      pushHistoryLayer('library');
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const goMainTab = (tab: MainTab) => {
+  const goMainTab = (tab: MainTab, fromPicker = false) => {
     setActiveLibraryId(null);
     setFolderPrefix('');
     setMainTab(tab);
+    if (fromPicker) {
+      setLibraryPickerOpen(false);
+      window.history.replaceState({ musewallLayer: 'hub' }, '');
+    } else if (tab !== 'discovery') {
+      pushHistoryLayer(tab);
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -365,7 +507,7 @@ export default function App() {
             </button>
 
             <button
-              onClick={() => setSettingsOpen(true)}
+              onClick={openSettings}
               className="hidden md:flex items-center gap-1.5 px-3 h-9 rounded-full border text-xs font-medium hover:bg-white/10 transition-colors cursor-pointer"
               style={{ borderColor: 'var(--border)' }}
             >
@@ -446,12 +588,12 @@ export default function App() {
                 libraryName={activeLibrary.name}
                 accent={activeLibrary.accent}
                 prefix={folderPrefix}
-                onChangePrefix={setFolderPrefix}
+                onChangePrefix={handleFolderPrefixChange}
                 onOpenStripReader={(folderPath, folderName) =>
-                  setStripState({ libraryId: activeLibrary.id, folderPath, folderName })
+                  openStrip(activeLibrary.id, folderPath, folderName)
                 }
                 onSelectDirectItem={(_item, list, idx) =>
-                  setLightboxState({ items: list, index: idx })
+                  openLightbox(list, idx)
                 }
               />
             ) : (
@@ -471,10 +613,10 @@ export default function App() {
                   hasMore={feedHasMore}
                   loading={feedLoading}
                   onLoadMore={handleLoadMore}
-                  onSelectItem={(_item, idx) => setLightboxState({ items: feedItems, index: idx })}
+                  onSelectItem={(_item, idx) => openLightbox(feedItems, idx)}
                   onToggleFavorite={handleToggleFavorite}
                   onOpenFolderStrip={(libId, folderPath, folderName) =>
-                    setStripState({ libraryId: libId, folderPath, folderName })
+                    openStrip(libId, folderPath, folderName)
                   }
                 />
               </>
@@ -491,7 +633,7 @@ export default function App() {
                 </p>
               </div>
               <button
-                onClick={() => setSettingsOpen(true)}
+                onClick={openSettings}
                 className="px-3 py-1.5 rounded-full border text-xs font-medium hover:bg-white/10 cursor-pointer flex items-center gap-1.5"
                 style={{ borderColor: 'var(--border-strong)' }}
               >
@@ -540,14 +682,6 @@ export default function App() {
                           )}
                         </div>
                       )}
-                      <span
-                        className="absolute top-2.5 left-2.5 text-[10px] font-semibold px-2 py-0.5 rounded-full backdrop-blur-md text-white border border-white/15"
-                        style={{
-                          background: lib.effectivePercent > 0 ? `${lib.accent}aa` : 'rgba(0,0,0,0.55)',
-                        }}
-                      >
-                        {lib.effectivePercent > 0 ? `首页概率 ${lib.effectivePercent}%` : '首页隐藏'}
-                      </span>
                     </button>
 
                     <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
@@ -618,10 +752,10 @@ export default function App() {
                 hasMore={feedHasMore}
                 loading={feedLoading}
                 onLoadMore={handleLoadMore}
-                onSelectItem={(_item, idx) => setLightboxState({ items: feedItems, index: idx })}
+                onSelectItem={(_item, idx) => openLightbox(feedItems, idx)}
                 onToggleFavorite={handleToggleFavorite}
                 onOpenFolderStrip={(libId, folderPath, folderName) =>
-                  setStripState({ libraryId: libId, folderPath, folderName })
+                  openStrip(libId, folderPath, folderName)
                 }
               />
             )}
@@ -632,8 +766,10 @@ export default function App() {
             <div className="flex items-center justify-between gap-2">
               <LibraryPicker
                 libraries={libraries}
-                onSelectLibrary={(id) => enterLibrary(id, 'random')}
-                onOpenHub={() => goMainTab('hub')}
+                open={libraryPickerOpen}
+                onOpenChange={setPickerOpen}
+                onSelectLibrary={(id) => enterLibrary(id, 'random', true)}
+                onOpenHub={() => goMainTab('hub', true)}
               />
 
               <FeedToolbar
@@ -652,10 +788,10 @@ export default function App() {
               hasMore={feedHasMore}
               loading={feedLoading}
               onLoadMore={handleLoadMore}
-              onSelectItem={(_item, idx) => setLightboxState({ items: feedItems, index: idx })}
+              onSelectItem={(_item, idx) => openLightbox(feedItems, idx)}
               onToggleFavorite={handleToggleFavorite}
               onOpenFolderStrip={(libId, folderPath, folderName) =>
-                setStripState({ libraryId: libId, folderPath, folderName })
+                openStrip(libId, folderPath, folderName)
               }
             />
           </div>
@@ -690,7 +826,7 @@ export default function App() {
             收藏
           </button>
           <button
-            onClick={() => setSettingsOpen(true)}
+            onClick={openSettings}
             className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer"
             style={{ color: 'var(--text-muted)' }}
           >
@@ -709,12 +845,11 @@ export default function App() {
           onChangeIndex={(nextIdx) =>
             setLightboxState((prev) => (prev ? { ...prev, index: nextIdx } : null))
           }
-          onClose={() => setLightboxState(null)}
+          onClose={closeLightbox}
           onToggleFavorite={handleToggleFavorite}
-          onOpenFolderStrip={(libraryId, folderPath, folderName) => {
-            setLightboxState(null);
-            setStripState({ libraryId, folderPath, folderName });
-          }}
+          onOpenFolderStrip={(libraryId, folderPath, folderName) =>
+            openStrip(libraryId, folderPath, folderName, true)
+          }
         />
       )}
 
@@ -723,7 +858,7 @@ export default function App() {
           libraryId={stripState.libraryId}
           folderPath={stripState.folderPath}
           folderName={stripState.folderName}
-          onClose={() => setStripState(null)}
+          onClose={closeStrip}
           onToggleFavorite={handleToggleFavorite}
         />
       )}
@@ -735,7 +870,7 @@ export default function App() {
           networkUrls={networkUrls}
           totalItems={totalItems}
           scanDurationMs={scanDurationMs}
-          onClose={() => setSettingsOpen(false)}
+          onClose={closeSettings}
           onSaveConfig={handleSaveConfig}
           onRescanned={(res) => {
             setLibraries(res.libraries);
