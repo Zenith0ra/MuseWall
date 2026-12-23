@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  Compass,
   FolderOpen,
   Heart,
   LayoutGrid,
@@ -15,7 +14,7 @@ import {
 } from 'lucide-react';
 import { fetchBootstrap, fetchFeed, thumbUrl, toggleFavorite, updateConfig } from './api';
 import { FolderShelf } from './components/FolderShelf';
-import { LibraryStrip } from './components/LibraryStrip';
+import { LibraryPicker } from './components/LibraryPicker';
 import { Lightbox } from './components/Lightbox';
 import { MasonryGrid } from './components/MasonryGrid';
 import { SettingsModal } from './components/SettingsModal';
@@ -225,26 +224,6 @@ export default function App() {
       // ignore
     }
   }, []);
-
-  const handleQuickPreset = async (presetId: string) => {
-    if (!config) return;
-    const preset = config.presets.find((p) => p.id === presetId);
-    if (!preset) return;
-    const nextLibs = config.libraries.map((l) => {
-      if (Object.prototype.hasOwnProperty.call(preset.weights, l.id)) {
-        return { ...l, weight: preset.weights[l.id] };
-      }
-      if (Object.prototype.hasOwnProperty.call(preset.weights, '*')) {
-        return { ...l, weight: preset.weights['*'] };
-      }
-      return l;
-    });
-    const res = await updateConfig({ activePreset: presetId, libraries: nextLibs });
-    setConfig(res.config);
-    setLibraries(res.libraries);
-    setTotalItems(res.totalItems);
-    setSeed(makeRandomSeed());
-  };
 
   const handleSaveConfig = async (patch: Partial<AppConfig>) => {
     const res = await updateConfig(patch);
@@ -483,6 +462,7 @@ export default function App() {
                   density={density}
                   onChangeDensity={setDensity}
                   total={feedTotal}
+                  standalone
                 />
                 <MasonryGrid
                   items={feedItems}
@@ -649,34 +629,12 @@ export default function App() {
         ) : (
           /* === Discovery Home Feed === */
           <div className="space-y-3">
-            <LibraryStrip
-              libraries={libraries}
-              onSelectLibrary={(id) => enterLibrary(id, 'random')}
-              onOpenHub={() => goMainTab('hub')}
-            />
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {/* Quick Weight Presets */}
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                {config.presets.slice(0, 3).map((preset) => {
-                  const active = config.activePreset === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      onClick={() => handleQuickPreset(preset.id)}
-                      className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer whitespace-nowrap"
-                      style={{
-                        borderColor: active ? 'var(--accent)' : 'var(--border)',
-                        background: active ? 'var(--accent-soft)' : 'var(--bg-chip)',
-                        color: active ? 'var(--accent)' : 'var(--text-muted)',
-                      }}
-                    >
-                      <Compass className="w-3 h-3" />
-                      {preset.name}
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <LibraryPicker
+                libraries={libraries}
+                onSelectLibrary={(id) => enterLibrary(id, 'random')}
+                onOpenHub={() => goMainTab('hub')}
+              />
 
               <FeedToolbar
                 mediaFilter={mediaFilter}
@@ -797,57 +755,74 @@ function FeedToolbar({
   density,
   onChangeDensity,
   total,
+  standalone = false,
 }: {
   mediaFilter: MediaFilter;
   onChangeFilter: (f: MediaFilter) => void;
   density: Density;
   onChangeDensity: (d: Density) => void;
   total: number;
+  standalone?: boolean;
 }) {
   return (
-    <div className="flex items-center gap-2 text-[11px] shrink-0">
-      <span className="hidden sm:inline tabular-nums" style={{ color: 'var(--text-dim)' }}>
+    <div
+      className={`flex items-center gap-2 text-[11px] ${
+        standalone ? 'w-full justify-between' : 'shrink-0'
+      }`}
+    >
+      <span
+        className={`${standalone ? 'inline' : 'hidden sm:inline'} tabular-nums`}
+        style={{ color: 'var(--text-dim)' }}
+      >
         {total} 项
       </span>
 
-      <div className="flex items-center rounded-full p-0.5 border" style={{ background: 'var(--bg-chip)', borderColor: 'var(--border)' }}>
-        {[
-          { id: 'all', label: '全部' },
-          { id: 'image', label: '图' },
-          { id: 'video', label: '视频' },
-        ].map((f) => (
-          <button
-            key={f.id}
-            onClick={() => onChangeFilter(f.id as MediaFilter)}
-            className="px-2.5 py-0.5 rounded-full transition-colors cursor-pointer"
-            style={{
-              background: mediaFilter === f.id ? 'var(--bg-card)' : 'transparent',
-              color: mediaFilter === f.id ? 'var(--text)' : 'var(--text-muted)',
-            }}
-          >
-            {f.label}
-          </button>
-        ))}
-      </div>
+      <div className="flex items-center gap-2">
+        <div
+          className="flex items-center rounded-full p-0.5 border h-8"
+          style={{ background: 'var(--bg-chip)', borderColor: 'var(--border)' }}
+        >
+          {[
+            { id: 'all', label: '全部' },
+            { id: 'image', label: '图' },
+            { id: 'video', label: '视频' },
+          ].map((f) => (
+            <button
+              key={f.id}
+              onClick={() => onChangeFilter(f.id as MediaFilter)}
+              className="px-2.5 h-full rounded-full transition-colors cursor-pointer"
+              style={{
+                background: mediaFilter === f.id ? 'var(--bg-card)' : 'transparent',
+                color: mediaFilter === f.id ? 'var(--text)' : 'var(--text-muted)',
+              }}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
 
-      <div className="hidden sm:flex items-center rounded-full p-0.5 border" style={{ background: 'var(--bg-chip)', borderColor: 'var(--border)' }}>
-        {[
-          { id: 'cozy', label: '宽松' },
-          { id: 'normal', label: '适中' },
-          { id: 'compact', label: '紧凑' },
-        ].map((d) => (
-          <button
-            key={d.id}
-            onClick={() => onChangeDensity(d.id as Density)}
-            className="px-2.5 py-0.5 rounded-full transition-colors cursor-pointer"
-            style={{
-              background: density === d.id ? 'var(--bg-card)' : 'transparent',
-              color: density === d.id ? 'var(--text)' : 'var(--text-muted)',
-            }}
-          >
-            {d.label}
-          </button>
-        ))}
+        <div
+          className="hidden sm:flex items-center rounded-full p-0.5 border h-8"
+          style={{ background: 'var(--bg-chip)', borderColor: 'var(--border)' }}
+        >
+          {[
+            { id: 'cozy', label: '宽松' },
+            { id: 'normal', label: '适中' },
+            { id: 'compact', label: '紧凑' },
+          ].map((d) => (
+            <button
+              key={d.id}
+              onClick={() => onChangeDensity(d.id as Density)}
+              className="px-2.5 h-full rounded-full transition-colors cursor-pointer"
+              style={{
+                background: density === d.id ? 'var(--bg-card)' : 'transparent',
+                color: density === d.id ? 'var(--text)' : 'var(--text-muted)',
+              }}
+            >
+              {d.label}
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );
