@@ -13,7 +13,7 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { fetchBootstrap, fetchFeed, thumbUrl, toggleFavorite, updateConfig } from './api';
+import { fetchBootstrap, fetchFeed, mediaUrl, thumbUrl, toggleFavorite, updateConfig } from './api';
 import { FolderShelf } from './components/FolderShelf';
 import { LibraryPicker } from './components/LibraryPicker';
 import { Lightbox } from './components/Lightbox';
@@ -23,6 +23,7 @@ import { SettingsView } from './components/SettingsView';
 import { StripReader } from './components/StripReader';
 import type {
   AppConfig,
+  BoardStyle,
   Density,
   LibraryInfo,
   LibraryViewTab,
@@ -59,6 +60,11 @@ export default function App() {
     const saved = localStorage.getItem('musewall_density');
     return saved === 'cozy' || saved === 'compact' ? saved : 'normal';
   });
+  const [boardStyle, setBoardStyle] = useState<BoardStyle>(() => {
+    const saved = localStorage.getItem('musewall_board_style');
+    return saved === 'polaroid' || saved === 'seamless' ? saved : 'dynamic';
+  });
+  const isElectron = Boolean(window.musewallDesktop?.isElectron);
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
@@ -195,12 +201,17 @@ export default function App() {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('musewall_theme', theme);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) metaTheme.setAttribute('content', theme === 'dark' ? '#0a0b0e' : '#f6f4ef');
+    if (metaTheme) metaTheme.setAttribute('content', theme === 'dark' ? '#0b0c11' : '#f4f1ea');
+    window.musewallDesktop?.setTheme(theme);
   }, [theme]);
 
   useEffect(() => {
     localStorage.setItem('musewall_density', density);
   }, [density]);
+
+  useEffect(() => {
+    localStorage.setItem('musewall_board_style', boardStyle);
+  }, [boardStyle]);
 
   // Debounce search input
   useEffect(() => {
@@ -389,14 +400,18 @@ export default function App() {
   const isMobileReel = !activeLibraryId && mainTab === 'reel';
 
   return (
-    <div className="min-h-screen flex flex-col pb-20 md:pb-8">
-      {/* Top Frosted Header (hidden on mobile during Reel tab to avoid overlapping controls) */}
+    <div className="min-h-screen flex flex-col pb-20 md:pb-8 gallery-atmosphere">
+      {/* Top Frosted Header (acts as integrated frameless titlebar in Electron) */}
       <header
         className={`sticky top-0 z-30 glass-panel border-b safe-pt ${
-          isMobileReel ? 'hidden md:block' : ''
-        }`}
+          isElectron ? 'app-drag' : ''
+        } ${isMobileReel ? 'hidden md:block' : ''}`}
       >
-        <div className="max-w-[1800px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-3">
+        <div
+          className={`max-w-[1800px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-3 ${
+            isElectron ? 'sm:pr-[148px]' : ''
+          }`}
+        >
           {/* Brand + Desktop Nav */}
           <div className="flex items-center gap-5 shrink-0">
             <button
@@ -627,6 +642,8 @@ export default function App() {
                   onChangeFilter={setMediaFilter}
                   density={density}
                   onChangeDensity={setDensity}
+                  boardStyle={boardStyle}
+                  onChangeBoardStyle={setBoardStyle}
                   total={feedTotal}
                   standalone
                 />
@@ -634,6 +651,7 @@ export default function App() {
                   items={feedItems}
                   librariesById={librariesById}
                   density={density}
+                  boardStyle={boardStyle}
                   hasMore={feedHasMore}
                   loading={feedLoading}
                   onLoadMore={handleLoadMore}
@@ -790,6 +808,8 @@ export default function App() {
                 onChangeFilter={setMediaFilter}
                 density={density}
                 onChangeDensity={setDensity}
+                boardStyle={boardStyle}
+                onChangeBoardStyle={setBoardStyle}
                 total={feedTotal}
               />
             </div>
@@ -805,6 +825,7 @@ export default function App() {
                 items={feedItems}
                 librariesById={librariesById}
                 density={density}
+                boardStyle={boardStyle}
                 hasMore={feedHasMore}
                 loading={feedLoading}
                 onLoadMore={handleLoadMore}
@@ -818,7 +839,7 @@ export default function App() {
           </div>
         ) : (
           /* === Discovery Home Feed === */
-          <div className="space-y-3">
+          <div className="space-y-4">
             <div className="flex items-center justify-between gap-2">
               <LibraryPicker
                 libraries={libraries}
@@ -833,14 +854,34 @@ export default function App() {
                 onChangeFilter={setMediaFilter}
                 density={density}
                 onChangeDensity={setDensity}
+                boardStyle={boardStyle}
+                onChangeBoardStyle={setBoardStyle}
                 total={feedTotal}
               />
             </div>
 
+            {/* Curated Asymmetric 3-Card Hero Bento Showcase */}
+            {boardStyle === 'dynamic' && !searchQuery && feedItems.length >= 4 && (
+              <HeroBento
+                items={feedItems.slice(0, 3)}
+                librariesById={librariesById}
+                onSelect={(idx) => openLightbox(feedItems, idx)}
+                onToggleFavorite={handleToggleFavorite}
+              />
+            )}
+
             <MasonryGrid
-              items={feedItems}
+              items={
+                boardStyle === 'dynamic' && !searchQuery && feedItems.length >= 4
+                  ? feedItems.slice(3)
+                  : feedItems
+              }
+              indexOffset={
+                boardStyle === 'dynamic' && !searchQuery && feedItems.length >= 4 ? 3 : 0
+              }
               librariesById={librariesById}
               density={density}
+              boardStyle={boardStyle}
               hasMore={feedHasMore}
               loading={feedLoading}
               onLoadMore={handleLoadMore}
@@ -931,11 +972,91 @@ export default function App() {
   );
 }
 
+function HeroBento({
+  items,
+  librariesById,
+  onSelect,
+  onToggleFavorite,
+}: {
+  items: MediaItem[];
+  librariesById: Map<string, LibraryInfo>;
+  onSelect: (index: number) => void;
+  onToggleFavorite: (item: MediaItem) => void;
+}) {
+  const renderCard = (item: MediaItem, idx: number, extraCls: string, isHero = false) => {
+    const lib = librariesById.get(item.libraryId);
+    const accent = lib?.accent || '#f59e0b';
+    return (
+      <div
+        key={item.id}
+        onClick={() => onSelect(idx)}
+        className={`group relative overflow-hidden rounded-2xl cursor-pointer ring-1 ring-white/15 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-2xl ${extraCls}`}
+        style={{ background: 'var(--bg-card)' }}
+      >
+        {item.type === 'video' ? (
+          <video
+            src={`${mediaUrl(item.id)}#t=0.5`}
+            preload="metadata"
+            muted
+            playsInline
+            className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-[1.04]"
+          />
+        ) : (
+          <img
+            src={thumbUrl(item.id, isHero ? 900 : 520, item.mtimeMs)}
+            alt={item.fileName}
+            className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-[1.04]"
+          />
+        )}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-transparent" />
+        <div className="absolute top-2.5 right-2.5">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleFavorite(item);
+            }}
+            className="w-8 h-8 rounded-full bg-black/45 hover:bg-black/75 backdrop-blur-md border border-white/15 flex items-center justify-center text-white cursor-pointer transition-transform active:scale-90"
+          >
+            <Heart
+              className={`w-4 h-4 ${item.isFavorite ? 'fill-rose-500 text-rose-500' : 'text-white'}`}
+            />
+          </button>
+        </div>
+        <div className="pointer-events-none absolute inset-x-3 bottom-3 flex items-end justify-between gap-2">
+          <div className="min-w-0">
+            <span
+              className="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full text-white backdrop-blur-md mb-1 border border-white/15"
+              style={{ background: `${accent}88` }}
+            >
+              {lib?.name || item.libraryId}
+            </span>
+            <p className={`font-semibold text-white truncate drop-shadow ${isHero ? 'text-sm sm:text-base' : 'text-xs'}`}>
+              {item.folderPath ? item.folderName : item.fileName}
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <section className="grid grid-cols-2 md:grid-cols-12 gap-3 sm:gap-4">
+      {renderCard(items[0], 0, 'col-span-2 md:col-span-7 h-[230px] sm:h-[340px] md:h-[400px]', true)}
+      <div className="col-span-2 md:col-span-5 grid grid-cols-2 md:grid-cols-1 md:grid-rows-2 gap-3 sm:gap-4 h-[155px] sm:h-[200px] md:h-[400px]">
+        {renderCard(items[1], 1, 'h-full')}
+        {renderCard(items[2], 2, 'h-full')}
+      </div>
+    </section>
+  );
+}
+
 function FeedToolbar({
   mediaFilter,
   onChangeFilter,
   density,
   onChangeDensity,
+  boardStyle,
+  onChangeBoardStyle,
   total,
   standalone = false,
 }: {
@@ -943,6 +1064,8 @@ function FeedToolbar({
   onChangeFilter: (f: MediaFilter) => void;
   density: Density;
   onChangeDensity: (d: Density) => void;
+  boardStyle: BoardStyle;
+  onChangeBoardStyle: (s: BoardStyle) => void;
   total: number;
   standalone?: boolean;
 }) {
@@ -959,7 +1082,30 @@ function FeedToolbar({
         {total} 项
       </span>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1.5 sm:gap-2">
+        <div
+          className="flex items-center rounded-full p-0.5 border h-8"
+          style={{ background: 'var(--bg-chip)', borderColor: 'var(--border)' }}
+        >
+          {[
+            { id: 'dynamic', label: '展板' },
+            { id: 'polaroid', label: '拍立得' },
+            { id: 'seamless', label: '无缝' },
+          ].map((s) => (
+            <button
+              key={s.id}
+              onClick={() => onChangeBoardStyle(s.id as BoardStyle)}
+              className="px-2 sm:px-2.5 h-full rounded-full transition-colors cursor-pointer"
+              style={{
+                background: boardStyle === s.id ? 'var(--accent-soft)' : 'transparent',
+                color: boardStyle === s.id ? 'var(--accent)' : 'var(--text-muted)',
+              }}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+
         <div
           className="flex items-center rounded-full p-0.5 border h-8"
           style={{ background: 'var(--bg-chip)', borderColor: 'var(--border)' }}
@@ -984,7 +1130,7 @@ function FeedToolbar({
         </div>
 
         <div
-          className="hidden sm:flex items-center rounded-full p-0.5 border h-8"
+          className="hidden lg:flex items-center rounded-full p-0.5 border h-8"
           style={{ background: 'var(--bg-chip)', borderColor: 'var(--border)' }}
         >
           {[

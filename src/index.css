@@ -1,24 +1,24 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #0a0b0e;
-  --bg-elevated: rgba(18, 20, 27, 0.78);
-  --bg-card: #13151d;
-  --bg-chip: rgba(255, 255, 255, 0.06);
-  --bg-chip-hover: rgba(255, 255, 255, 0.12);
+  --bg: #0b0c11;
+  --bg-elevated: rgba(14, 16, 23, 0.72);
+  --bg-card: #141720;
+  --bg-chip: rgba(255, 255, 255, 0.065);
+  --bg-chip-hover: rgba(255, 255, 255, 0.13);
   --border: rgba(255, 255, 255, 0.09);
   --border-strong: rgba(255, 255, 255, 0.18);
   --text: #f5f2eb;
-  --text-muted: #a3a8b8;
-  --text-dim: #6f7588;
+  --text-muted: #a9aec0;
+  --text-dim: #73798e;
   --accent: #f59e0b;
   --accent-soft: rgba(245, 158, 11, 0.16);
   --shadow: 0 18px 45px rgba(0, 0, 0, 0.45);
 }
 
 :root[data-theme="light"] {
-  --bg: #f6f4ef;
-  --bg-elevated: rgba(255, 255, 255, 0.82);
+  --bg: #f4f1ea;
+  --bg-elevated: rgba(248, 246, 241, 0.78);
   --bg-card: #ffffff;
   --bg-chip: rgba(15, 23, 42, 0.055);
   --bg-chip-hover: rgba(15, 23, 42, 0.1);
@@ -51,9 +51,54 @@ body,
 
 .glass-panel {
   background: var(--bg-elevated);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
   border-color: var(--border);
+}
+
+/* Integrated frameless Electron window drag region */
+.app-drag {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.app-drag button,
+.app-drag input,
+.app-drag a,
+.app-drag select,
+.app-drag textarea {
+  -webkit-app-region: no-drag;
+}
+
+/* Atmospheric gallery backdrop — subtle warm & violet illumination */
+.gallery-atmosphere {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse 62% 38% at 14% -4%, rgba(244, 114, 182, 0.12) 0%, transparent 62%),
+    radial-gradient(ellipse 58% 36% at 86% -2%, rgba(167, 139, 250, 0.13) 0%, transparent 62%),
+    radial-gradient(ellipse 46% 32% at 50% 4%, rgba(245, 158, 11, 0.07) 0%, transparent 60%);
+  background-attachment: fixed;
+}
+
+:root[data-theme="light"] .gallery-atmosphere {
+  background-image:
+    radial-gradient(ellipse 60% 38% at 16% -4%, rgba(244, 114, 182, 0.1) 0%, transparent 60%),
+    radial-gradient(ellipse 56% 36% at 84% -2%, rgba(139, 92, 246, 0.09) 0%, transparent 60%),
+    radial-gradient(ellipse 50% 30% at 50% 0%, rgba(255, 252, 244, 0.9) 0%, transparent 65%);
+}
+
+/* Dynamic board card hover straighten + subtle ambient glow */
+.dynamic-card {
+  transform: rotate(var(--card-tilt, 0deg));
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 280ms ease;
+}
+
+.dynamic-card:hover {
+  transform: rotate(0deg) translateY(-5px) scale(1.015);
+  z-index: 10;
+  box-shadow:
+    0 20px 42px -12px var(--card-glow, rgba(245, 158, 11, 0.35)),
+    0 8px 20px -6px rgba(0, 0, 0, 0.45);
 }
 
 .no-scrollbar {

@@ -77,6 +77,18 @@ async function main() {
   }
 
   const url = `http://localhost:${port}`;
+  const electronExe = path.join(PROJECT_ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
+  if (fs.existsSync(electronExe)) {
+    const elProc = spawn(electronExe, [path.join(PROJECT_ROOT, 'electron', 'main.mjs')], {
+      cwd: PROJECT_ROOT,
+      detached: true,
+      windowsHide: false,
+      stdio: 'ignore',
+    });
+    elProc.unref();
+    return;
+  }
+
   const exe = findChromiumExecutable();
 
   if (exe) {

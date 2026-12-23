@@ -50,7 +50,7 @@ npm start
 - 局域网 / Tailscale 地址：`http://<ip>:3845`
 
 ### Windows 独立桌面应用模式（无浏览器标签栏 / 无黑框）
-构建完成后，双击根目录的 `MuseWall.vbs` 或 `start-gallery.bat`，即可静默启动后台服务并打开**独立无边框桌面窗口**（使用独立应用配置目录与专属图标，无地址栏、无标签页、无命令行黑框）。
+构建完成后，双击根目录的 `MuseWall.vbs` 或 `start-gallery.bat`（或运行 `npm run app`），即可静默启动后台服务并打开**一体化无边框桌面窗口**（Electron 壳，顶栏与窗口标题栏完全融合，支持深浅色同步、Windows 11 分屏贴靠、专属图标、无黑框；未安装 Electron 时自动回退为 Chrome/Edge 独立窗口）。
 - 关闭桌面窗口后，后台服务会继续保持运行，手机通过局域网 / Tailscale 仍可随时访问。
 - 如需彻底关闭后台服务，双击 `stop-gallery.bat` 即可。
 

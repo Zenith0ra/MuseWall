@@ -1,7 +1,17 @@
 export type HomeMode = 'discovery' | 'hub' | 'library';
 export type MediaFilter = 'all' | 'image' | 'video';
 export type Density = 'cozy' | 'normal' | 'compact';
+export type BoardStyle = 'dynamic' | 'polaroid' | 'seamless';
 export type MainTab = 'discovery' | 'reel' | 'hub' | 'favorites' | 'settings';
+
+declare global {
+  interface Window {
+    musewallDesktop?: {
+      isElectron: boolean;
+      setTheme: (theme: 'dark' | 'light') => void;
+    };
+  }
+}
 export type LibraryViewTab = 'random' | 'reel' | 'folders' | 'newest' | 'name';
 
 export interface LibraryConfig {
