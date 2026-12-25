@@ -132,22 +132,35 @@ export function UploadModal({
     [libraries, selectedLibId]
   );
 
-  // Build preview URLs for up to 30 files
+  // Manage preview ObjectURLs incrementally so adding/removing one file never flickers others
+  const previewCacheRef = useRef<Map<string, string>>(new Map());
   const previews = useMemo(() => {
-    const map = new Map<string, string>();
+    const cache = previewCacheRef.current;
+    const activeIds = new Set(queue.slice(0, 30).map((q) => q.uid));
+    for (const [uid, url] of cache) {
+      if (!activeIds.has(uid)) {
+        URL.revokeObjectURL(url);
+        cache.delete(uid);
+      }
+    }
     queue.slice(0, 30).forEach((q) => {
-      if (q.file.type.startsWith('image/')) {
-        map.set(q.uid, URL.createObjectURL(q.file));
+      const isImg =
+        q.file.type.startsWith('image/') ||
+        /\.(jpg|jpeg|png|webp|gif|avif|bmp)$/i.test(q.file.name);
+      if (isImg && !cache.has(q.uid)) {
+        cache.set(q.uid, URL.createObjectURL(q.file));
       }
     });
-    return map;
-  }, [queue.map((q) => q.uid).join('|')]);
+    return new Map(cache);
+  }, [queue]);
 
   useEffect(() => {
+    const cache = previewCacheRef.current;
     return () => {
-      previews.forEach((url) => URL.revokeObjectURL(url));
+      cache.forEach((url) => URL.revokeObjectURL(url));
+      cache.clear();
     };
-  }, [previews]);
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -223,7 +236,12 @@ export function UploadModal({
         status: 'pending',
         loaded: 0,
       }));
-      return [...prev, ...additions].slice(0, 100);
+      const combined = [...prev, ...additions];
+      if (combined.length > 100) {
+        setError(`单次队列上限 100 个文件，已自动截断多余的 ${combined.length - 100} 个`);
+        return combined.slice(0, 100);
+      }
+      return combined;
     });
   };
 
@@ -439,8 +457,9 @@ export function UploadModal({
               {subPath && (
                 <button
                   type="button"
+                  disabled={uploading}
                   onClick={() => setSubPath('')}
-                  className="text-[11px] cursor-pointer hover:underline"
+                  className="text-[11px] cursor-pointer hover:underline disabled:opacity-50"
                   style={{ color: 'var(--accent)' }}
                 >
                   回到根目录
@@ -456,8 +475,9 @@ export function UploadModal({
                 <div className="flex flex-wrap items-center gap-1 text-[11px]">
                   <button
                     type="button"
+                    disabled={uploading}
                     onClick={() => setSubPath('')}
-                    className="px-2 py-0.5 rounded hover:bg-white/10 cursor-pointer font-medium"
+                    className="px-2 py-0.5 rounded hover:bg-white/10 cursor-pointer font-medium disabled:opacity-50"
                   >
                     根目录
                   </button>
@@ -468,8 +488,9 @@ export function UploadModal({
                         <ChevronRight className="w-3 h-3 opacity-40" />
                         <button
                           type="button"
+                          disabled={uploading}
                           onClick={() => setSubPath(p)}
-                          className="px-2 py-0.5 rounded hover:bg-white/10 cursor-pointer"
+                          className="px-2 py-0.5 rounded hover:bg-white/10 cursor-pointer disabled:opacity-50"
                         >
                           {seg}
                         </button>
@@ -486,8 +507,9 @@ export function UploadModal({
                       <button
                         key={f.path}
                         type="button"
+                        disabled={uploading}
                         onClick={() => setSubPath(f.path)}
-                        className="text-[11px] px-2.5 py-1 rounded-lg border hover:bg-white/10 cursor-pointer"
+                        className="text-[11px] px-2.5 py-1 rounded-lg border hover:bg-white/10 cursor-pointer disabled:opacity-50"
                         style={{ background: 'var(--bg-card)', borderColor: 'var(--border)' }}
                       >
                         📁 {f.name}

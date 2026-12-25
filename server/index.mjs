@@ -4,9 +4,17 @@ import os from 'node:os';
 import express from 'express';
 import multer from 'multer';
 import { loadConfig, saveConfig, PROJECT_ROOT, DATA_DIR } from './config.mjs';
-import { scanAllMedia, enrichDimensionsAsync, toPublicItem, IMAGE_EXTS, VIDEO_EXTS } from './scanner.mjs';
+import {
+  scanAllMediaAsync,
+  enrichDimensionsAsync,
+  toPublicItem,
+  resolveLibraryAbsPath,
+  isInsideDir,
+  IMAGE_EXTS,
+  VIDEO_EXTS,
+} from './scanner.mjs';
 import { FeedSampler, computeEffectivePercentages, createRng } from './sampler.mjs';
-import { getOrCreateThumb } from './thumbs.mjs';
+import { getOrCreateThumb, MIME_MAP } from './thumbs.mjs';
 import { loadFavorites, saveFavorites } from './favorites.mjs';
 import {
   loadAuth,
@@ -23,28 +31,27 @@ import {
   clearFailures,
 } from './auth.mjs';
 
-const MIME_MAP = {
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.png': 'image/png',
-  '.webp': 'image/webp',
-  '.gif': 'image/gif',
-  '.avif': 'image/avif',
-  '.bmp': 'image/bmp',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-  '.mov': 'video/quicktime',
-};
-
 const naturalCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
 
 let config = loadConfig();
 loadAuth();
 let favorites = loadFavorites();
-let indexData = scanAllMedia(config);
+let indexData = {
+  itemsById: new Map(),
+  itemsByLibrary: new Map(),
+  libraries: [],
+  totalItems: 0,
+  durationMs: 0,
+  scannedAt: 0,
+  dimCache: new Map(),
+  seenPaths: new Set(),
+  uncachedItems: [],
+};
 let configVersion = 1;
 let isScanning = false;
-const sampler = new FeedSampler(28);
+let pendingRescan = false;
+let enrichmentToken = 0;
+const sampler = new FeedSampler(10);
 let rootWatcher = null;
 let watchDebounceTimer = null;
 
@@ -58,8 +65,11 @@ function scheduleAutoRescan(reason) {
   if (watchDebounceTimer) clearTimeout(watchDebounceTimer);
   watchDebounceTimer = setTimeout(() => {
     watchDebounceTimer = null;
-    if (isScanning) return;
-    console.log(`[watcher] Detected change (${reason}), running incremental rescan...`);
+    if (isScanning) {
+      pendingRescan = true;
+      return;
+    }
+    console.log(`[watcher] Detected change (${reason}), running rescan...`);
     void runRescan();
   }, 3000);
 }
@@ -94,11 +104,11 @@ function setupRootWatcher() {
 }
 
 function startMetaEnrichment(targetIndex) {
-  if (!targetIndex.uncachedItems || targetIndex.uncachedItems.length === 0) return Promise.resolve();
+  const token = ++enrichmentToken;
   isScanning = true;
   return enrichDimensionsAsync(targetIndex, config.rootDir)
-    .then(() => {
-      if (indexData === targetIndex) {
+    .then((elapsed) => {
+      if (elapsed > 0 && indexData === targetIndex) {
         sampler.clear();
         configVersion += 1;
       }
@@ -107,7 +117,13 @@ function startMetaEnrichment(targetIndex) {
       console.error('[scanner] Metadata enrichment error:', err.message);
     })
     .finally(() => {
-      isScanning = false;
+      if (token === enrichmentToken) {
+        isScanning = false;
+        if (pendingRescan) {
+          pendingRescan = false;
+          void runRescan();
+        }
+      }
     });
 }
 
@@ -173,7 +189,7 @@ function buildLibraryPayload() {
     const cfgLib = config.libraries.find((c) => c.id === lib.id);
     const items = indexData.itemsByLibrary.get(lib.id) || [];
     const weight = cfgLib ? cfgLib.weight : lib.weight;
-    const seed = lib.id.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7);
+    const seed = lib.id.split('').reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) | 0, 7);
     return {
       ...lib,
       name: cfgLib?.name || lib.name,
@@ -209,18 +225,51 @@ function enrichItem(item) {
 }
 
 async function runRescan() {
-  indexData = scanAllMedia(config);
-  sampler.clear();
-  configVersion += 1;
-  if (indexData.uncachedItems.length <= 200) {
-    await startMetaEnrichment(indexData);
-  } else {
-    void startMetaEnrichment(indexData);
+  if (isScanning) {
+    pendingRescan = true;
+    return;
+  }
+  isScanning = true;
+  try {
+    indexData = await scanAllMediaAsync(config);
+    sampler.clear();
+    configVersion += 1;
+    if (indexData.uncachedItems.length <= 200) {
+      await startMetaEnrichment(indexData);
+    } else {
+      void startMetaEnrichment(indexData);
+    }
+  } catch (err) {
+    isScanning = false;
+    console.error('[scanner] Rescan failed:', err.message);
   }
 }
 
 const app = express();
 app.use(express.json({ limit: '2mb' }));
+
+// Reject cross-site state-changing API requests (CSRF protection for bypassLocalhost)
+function checkSameOrigin(req, res, next) {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+  const sfs = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (sfs === 'cross-site') {
+    return res.status(403).json({ error: 'Cross-site request blocked' });
+  }
+  const origin = req.headers.origin;
+  if (origin) {
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      const reqHost = String(req.headers.host || '').toLowerCase();
+      if (originHost && reqHost && originHost !== reqHost) {
+        return res.status(403).json({ error: 'Origin mismatch' });
+      }
+    } catch {
+      return res.status(403).json({ error: 'Invalid Origin header' });
+    }
+  }
+  next();
+}
+app.use('/api', checkSameOrigin);
 
 // Public minimal health probe (no personal data)
 app.get('/api/health', (_req, res) => {
@@ -237,7 +286,7 @@ app.get('/api/auth/status', (req, res) => {
   });
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   const limit = checkRateLimit(req);
   if (!limit.allowed) {
     return res.status(429).json({
@@ -245,7 +294,7 @@ app.post('/api/auth/login', (req, res) => {
     });
   }
   const password = String(req.body?.password || '');
-  if (!verifyPassword(password)) {
+  if (!(await verifyPassword(password))) {
     recordFailure(req);
     return res.status(401).json({ error: '访问密码不正确' });
   }
@@ -254,14 +303,15 @@ app.post('/api/auth/login', (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/auth/logout', (_req, res) => {
-  res.setHeader('Set-Cookie', clearSessionCookie());
+app.post('/api/auth/logout', (req, res) => {
+  res.setHeader('Set-Cookie', clearSessionCookie(req));
   res.json({ ok: true });
 });
 
-// Global API Auth Gate (protects all gallery metadata, thumbnails, originals & config)
+// Global API Auth Gate (explicit allowlist — NEVER prefix-match /auth/ because /auth/update is protected!)
+const PUBLIC_API_PATHS = new Set(['/health', '/auth/status', '/auth/login', '/auth/logout']);
 app.use('/api', (req, res, next) => {
-  if (req.path === '/health' || req.path.startsWith('/auth/')) return next();
+  if (PUBLIC_API_PATHS.has(req.path)) return next();
   if (!isAuthenticated(req, config.port)) {
     return res.status(401).json({ error: 'Authentication required' });
   }
@@ -269,7 +319,18 @@ app.use('/api', (req, res, next) => {
 });
 
 // Authenticated password update
-app.post('/api/auth/update', (req, res) => {
+app.post('/api/auth/update', async (req, res) => {
+  if (!isAuthenticated(req, config.port)) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  const cur = getAuthState();
+  const isLocal = isDirectLocalRequest(req, config.port);
+  if (cur.enabled && !isLocal) {
+    const currentPassword = String(req.body?.currentPassword || '');
+    if (!(await verifyPassword(currentPassword))) {
+      return res.status(403).json({ error: '远程修改或关闭密码需提供当前密码' });
+    }
+  }
   const enabled = Boolean(req.body?.enabled);
   const password = String(req.body?.password || '');
   if (!enabled) {
@@ -277,14 +338,13 @@ app.post('/api/auth/update', (req, res) => {
     return res.json({ ok: true, enabled: false });
   }
   if (!password) {
-    const cur = getAuthState();
     if (!cur.enabled) {
       return res.status(400).json({ error: '请先输入至少 4 位密码' });
     }
     return res.json({ ok: true, enabled: true });
   }
   try {
-    setPassword(password);
+    await setPassword(password);
     res.setHeader('Set-Cookie', createSessionCookie(req));
     res.json({ ok: true, enabled: true });
   } catch (err) {
@@ -317,8 +377,7 @@ app.get('/api/feed', (req, res) => {
   const q = String(req.query.q || '').trim();
 
   const filterFn = makeItemFilter(type, q);
-  const favKey = scope === 'favorites' ? [...favorites].sort().join(',').slice(0, 128) : '';
-  const cacheKey = `${configVersion}|${scope}|${sort}|${seed}|${type}|${q}|${favKey}|${config.equalizeSubfolders}`;
+  const cacheKey = `${configVersion}|${scope}|${sort}|${seed}|${type}|${q}|${config.equalizeSubfolders}`;
 
   const sequence = sampler.getCachedOrBuild(cacheKey, () => {
     const libsWithWeight = indexData.libraries.map((lib) => {
@@ -350,13 +409,6 @@ app.get('/api/feed', (req, res) => {
     } else if (scope.startsWith('library:')) {
       const libId = scope.slice('library:'.length);
       pool = [...(indexData.itemsByLibrary.get(libId) || [])];
-    } else if (scope.startsWith('folder:')) {
-      const rest = scope.slice('folder:'.length);
-      const sep = rest.indexOf('::');
-      const libId = sep >= 0 ? rest.slice(0, sep) : rest;
-      const folderPath = sep >= 0 ? rest.slice(sep + 2) : '';
-      const libItems = indexData.itemsByLibrary.get(libId) || [];
-      pool = libItems.filter((it) => it.folderPath === folderPath);
     }
 
     if (filterFn) {
@@ -367,14 +419,11 @@ app.get('/api/feed', (req, res) => {
       return sampler.sampleRandomList({
         seed,
         items: pool,
-        equalizeSubfolders: scope.startsWith('folder:') ? false : config.equalizeSubfolders,
+        equalizeSubfolders: config.equalizeSubfolders,
       });
     }
     if (sort === 'newest') {
       return [...pool].sort((a, b) => b.mtimeMs - a.mtimeMs);
-    }
-    if (sort === 'oldest') {
-      return [...pool].sort((a, b) => a.mtimeMs - b.mtimeMs);
     }
     if (sort === 'name') {
       return [...pool].sort((a, b) => naturalCollator.compare(a.relPath, b.relPath));
@@ -493,8 +542,10 @@ app.get('/api/thumb/:id', async (req, res) => {
   try {
     const result = await getOrCreateThumb(item, req.query.w);
     res.setHeader('Content-Type', result.contentType);
-    res.setHeader('Cache-Control', 'public, max-age=604800');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=604800');
     const stream = fs.createReadStream(result.path);
+    res.on('close', () => stream.destroy());
     stream.on('error', () => {
       if (!res.headersSent) res.status(404).end();
     });
@@ -522,8 +573,9 @@ app.get('/api/media/:id', (req, res) => {
   const range = req.headers.range;
 
   res.setHeader('Content-Type', contentType);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Accept-Ranges', 'bytes');
-  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('Cache-Control', 'private, max-age=86400');
 
   if (req.query.download === '1') {
     const safeExt = /^[a-z0-9.]+$/i.test(item.ext) ? item.ext : '';
@@ -536,13 +588,26 @@ app.get('/api/media/:id', (req, res) => {
   }
 
   if (range) {
-    const match = /bytes=(\d*)-(\d*)/.exec(range);
-    if (!match) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
+    if (!match || (!match[1] && !match[2])) {
       res.setHeader('Content-Range', `bytes */${fileSize}`);
       return res.status(416).end();
     }
-    const start = match[1] ? parseInt(match[1], 10) : 0;
-    const end = match[2] ? Math.min(parseInt(match[2], 10), fileSize - 1) : fileSize - 1;
+    let start;
+    let end;
+    if (!match[1]) {
+      // Suffix range: bytes=-500
+      const suffix = parseInt(match[2], 10);
+      if (!suffix || suffix <= 0) {
+        res.setHeader('Content-Range', `bytes */${fileSize}`);
+        return res.status(416).end();
+      }
+      start = Math.max(0, fileSize - suffix);
+      end = fileSize - 1;
+    } else {
+      start = parseInt(match[1], 10);
+      end = match[2] ? Math.min(parseInt(match[2], 10), fileSize - 1) : fileSize - 1;
+    }
     if (start >= fileSize || start > end) {
       res.setHeader('Content-Range', `bytes */${fileSize}`);
       return res.status(416).end();
@@ -552,9 +617,11 @@ app.get('/api/media/:id', (req, res) => {
       'Content-Range': `bytes ${start}-${end}/${fileSize}`,
       'Content-Length': chunkSize,
       'Content-Type': contentType,
+      'X-Content-Type-Options': 'nosniff',
       'Accept-Ranges': 'bytes',
     });
     const stream = fs.createReadStream(item.fullPath, { start, end });
+    res.on('close', () => stream.destroy());
     stream.on('error', () => res.destroy());
     stream.pipe(res);
     return;
@@ -562,6 +629,7 @@ app.get('/api/media/:id', (req, res) => {
 
   res.setHeader('Content-Length', fileSize);
   const stream = fs.createReadStream(item.fullPath);
+  res.on('close', () => stream.destroy());
   stream.on('error', () => {
     if (!res.headersSent) res.status(404).end();
   });
@@ -569,10 +637,6 @@ app.get('/api/media/:id', (req, res) => {
 });
 
 // Favorites
-app.get('/api/favorites', (_req, res) => {
-  res.json({ ids: [...favorites], count: favorites.size });
-});
-
 app.post('/api/favorites/toggle', (req, res) => {
   const id = String(req.body?.id || '').trim();
   if (!id || !indexData.itemsById.has(id)) {
@@ -598,6 +662,13 @@ app.put('/api/config', async (req, res) => {
   const prevLibPaths = JSON.stringify(config.libraries.map((l) => `${l.id}:${l.path}`));
 
   const incoming = req.body || {};
+  const incomingRoot = incoming.rootDir !== undefined ? String(incoming.rootDir) : config.rootDir;
+  const incomingLibs = Array.isArray(incoming.libraries) ? incoming.libraries : config.libraries;
+  const incomingLibPaths = JSON.stringify(incomingLibs.map((l) => `${l.id}:${l.path}`));
+  const triesToChangePaths = incomingRoot !== prevRoot || incomingLibPaths !== prevLibPaths;
+  if (triesToChangePaths && !isDirectLocalRequest(req, config.port)) {
+    return res.status(403).json({ error: '仅限电脑本机修改图库根目录或目录映射' });
+  }
   const next = saveConfig({
     ...config,
     ...incoming,
@@ -650,18 +721,6 @@ const upload = multer({
     fileSize: 200 * 1024 * 1024, // 200MB per file
   },
 });
-
-function resolveLibAbsPath(libPath) {
-  if (!libPath) return '';
-  if (path.isAbsolute(libPath)) return path.resolve(libPath);
-  return path.resolve(config.rootDir, libPath);
-}
-
-function isPathInside(childPath, parentDir) {
-  const normChild = path.resolve(childPath).replace(/\\/g, '/').toLowerCase();
-  const normParent = path.resolve(parentDir).replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');
-  return normChild === normParent || normChild.startsWith(normParent + '/');
-}
 
 function sanitizeSegment(seg) {
   return String(seg || '')
@@ -725,7 +784,7 @@ app.post('/api/upload', upload.array('files', 100), async (req, res) => {
       return res.status(404).json({ error: '未找到目标图库' });
     }
 
-    const libAbsPath = resolveLibAbsPath(lib.path);
+    const libAbsPath = resolveLibraryAbsPath(config.rootDir, lib.path);
     if (!libAbsPath) {
       return res.status(400).json({ error: '目标图库路径无效' });
     }
@@ -733,14 +792,17 @@ app.post('/api/upload', upload.array('files', 100), async (req, res) => {
     const rawSubPath = String(req.body?.subPath || '').replace(/\\/g, '/').trim();
     const subParts = rawSubPath ? rawSubPath.split('/').filter(Boolean) : [];
     for (const seg of subParts) {
-      if (seg === '.' || seg === '..' || seg.includes('..')) {
+      if (seg === '.' || seg === '..' || /[:\x00-\x1f]/.test(seg)) {
         return res.status(400).json({ error: '非法的子文件夹路径' });
       }
     }
 
     const rawNewFolder = String(req.body?.newFolder || '').trim();
     const safeNewFolder = rawNewFolder ? sanitizeSegment(rawNewFolder) : '';
-    if (rawNewFolder && (safeNewFolder === '.' || safeNewFolder === '..' || rawNewFolder.includes('/') || rawNewFolder.includes('\\'))) {
+    if (
+      rawNewFolder &&
+      (!safeNewFolder || safeNewFolder === '.' || safeNewFolder === '..' || rawNewFolder.includes('/') || rawNewFolder.includes('\\'))
+    ) {
       return res.status(400).json({ error: '新建文件夹名称不合法' });
     }
 
@@ -748,7 +810,7 @@ app.post('/api/upload', upload.array('files', 100), async (req, res) => {
     if (safeNewFolder) allSegs.push(safeNewFolder);
 
     const targetDir = allSegs.length > 0 ? path.resolve(libAbsPath, ...allSegs) : libAbsPath;
-    if (!isPathInside(targetDir, libAbsPath)) {
+    if (!isInsideDir(targetDir, libAbsPath)) {
       return res.status(400).json({ error: '目标目录超出图库允许范围' });
     }
 
@@ -818,8 +880,11 @@ app.post('/api/upload', upload.array('files', 100), async (req, res) => {
   }
 });
 
-// Helper to browse subdirectories for adding custom libraries
+// Helper to browse subdirectories for adding custom libraries (local direct access only)
 app.get('/api/browse-dirs', (req, res) => {
+  if (!isDirectLocalRequest(req, config.port)) {
+    return res.status(403).json({ error: '仅限电脑本机浏览服务器目录' });
+  }
   const requested = String(req.query.dir || config.rootDir || os.homedir()).trim();
   const resolved = path.resolve(requested);
   if (!fs.existsSync(resolved)) {
@@ -845,6 +910,21 @@ app.get('/api/browse-dirs', (req, res) => {
   }
 });
 
+// JSON error handler for Multer & API errors
+app.use('/api', (err, _req, res, _next) => {
+  if (err instanceof multer.MulterError) {
+    const msg =
+      err.code === 'LIMIT_FILE_SIZE'
+        ? '单个文件超过 200MB 限制'
+        : err.code === 'LIMIT_FILE_COUNT'
+        ? '单次最多上传 100 个文件'
+        : `上传错误：${err.message}`;
+    return res.status(400).json({ error: msg });
+  }
+  console.error('[api] Unhandled error:', err?.message || err);
+  return res.status(500).json({ error: '服务器内部错误' });
+});
+
 // Static Vite build
 const distDir = path.join(PROJECT_ROOT, 'dist');
 if (fs.existsSync(distDir)) {
@@ -867,9 +947,10 @@ const server = app.listen(config.port, '0.0.0.0', () => {
     console.log(`  LAN       : ${u}`);
   }
   console.log(`  Root Dir  : ${config.rootDir}`);
-  console.log(`  Indexed   : ${indexData.totalItems} media files\n`);
   setupRootWatcher();
-  void startMetaEnrichment(indexData);
+  void runRescan().then(() => {
+    console.log(`  Indexed   : ${indexData.totalItems} media files\n`);
+  });
 });
 
 server.on('error', (err) => {

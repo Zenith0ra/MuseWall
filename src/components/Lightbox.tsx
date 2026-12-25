@@ -45,6 +45,7 @@ export function Lightbox({
   onLoadMore,
 }: LightboxProps) {
   const item = items[index];
+  const isElectron = Boolean(window.musewallDesktop?.isElectron);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [showChrome, setShowChrome] = useState(true);
@@ -106,15 +107,22 @@ export function Lightbox({
     }
   }, [index, items.length, onLoadMore]);
 
-  // Preload adjacent images
+  // Preload immediately adjacent images
   useEffect(() => {
-    [index - 2, index - 1, index + 1, index + 2].forEach((i) => {
+    const imgs: HTMLImageElement[] = [];
+    [index - 1, index + 1].forEach((i) => {
       const adj = items[i];
       if (adj && adj.type === 'image') {
         const img = new Image();
         img.src = mediaUrl(adj.id);
+        imgs.push(img);
       }
     });
+    return () => {
+      imgs.forEach((img) => {
+        img.src = '';
+      });
+    };
   }, [index, items]);
 
   const animateToIndex = useCallback(
@@ -157,6 +165,13 @@ export function Lightbox({
   // Keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
       if (e.key === 'Escape') onClose();
       else if (e.key === 'ArrowRight') animateToIndex(index + 1);
       else if (e.key === 'ArrowLeft') animateToIndex(index - 1);
@@ -290,7 +305,7 @@ export function Lightbox({
   };
 
   const renderSlideMedia = (slideItem: MediaItem, isCurrent: boolean) => (
-    <div className="w-full h-full flex items-center justify-center p-2 sm:p-10">
+    <div className="w-full h-full flex items-center justify-center px-2 pt-14 pb-16 sm:px-10 sm:pt-16 sm:pb-20">
       {slideItem.type === 'video' ? (
         isCurrent ? (
           <video
@@ -373,11 +388,14 @@ export function Lightbox({
 
       {/* Top Bar */}
       <div
+        style={isElectron ? { paddingRight: 152 } : undefined}
         className={`absolute top-0 inset-x-0 z-20 flex items-center justify-between px-3 sm:px-6 h-14 bg-gradient-to-b from-black/75 to-transparent transition-opacity duration-200 safe-pt ${
+          isElectron ? 'app-drag pr-[152px] sm:pr-[152px]' : ''
+        } ${
           showChrome ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
-        <div className="flex items-center gap-2 text-xs text-white/80 tabular-nums">
+        <div className="flex items-center gap-2 text-xs text-white/80 tabular-nums app-no-drag">
           <span className="px-2.5 py-1 rounded-full bg-white/10 backdrop-blur-md">
             {index + 1} / {items.length}
           </span>
@@ -391,7 +409,7 @@ export function Lightbox({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 app-no-drag">
           {item.type === 'image' && (
             <>
               <button

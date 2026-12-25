@@ -66,11 +66,27 @@ export async function logoutSession(): Promise<void> {
   await fetch('/api/auth/logout', { method: 'POST' });
 }
 
+export class ApiAuthError extends Error {
+  constructor(message = '登录已过期，请重新输入密码') {
+    super(message);
+    this.name = 'ApiAuthError';
+  }
+}
+
+async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const res = await fetch(input, init);
+  if (res.status === 401) {
+    throw new ApiAuthError();
+  }
+  return res;
+}
+
 export async function updateAuthSettings(payload: {
   enabled: boolean;
   password?: string;
+  currentPassword?: string;
 }): Promise<{ ok: boolean; enabled: boolean }> {
-  const res = await fetch('/api/auth/update', {
+  const res = await apiFetch('/api/auth/update', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -83,7 +99,7 @@ export async function updateAuthSettings(payload: {
 }
 
 export async function fetchBootstrap(): Promise<BootstrapResponse> {
-  const res = await fetch('/api/bootstrap');
+  const res = await apiFetch('/api/bootstrap');
   if (!res.ok) throw new Error('无法加载图库配置');
   return res.json();
 }
@@ -106,7 +122,7 @@ export async function fetchFeed(params: {
     type: params.type,
   });
   if (params.q) sp.set('q', params.q);
-  const res = await fetch(`/api/feed?${sp.toString()}`);
+  const res = await apiFetch(`/api/feed?${sp.toString()}`);
   if (!res.ok) throw new Error('加载图片流失败');
   return res.json();
 }
@@ -114,20 +130,20 @@ export async function fetchFeed(params: {
 export async function fetchLibraryFolders(libraryId: string, prefix = ''): Promise<FoldersResponse> {
   const sp = new URLSearchParams();
   if (prefix) sp.set('prefix', prefix);
-  const res = await fetch(`/api/libraries/${encodeURIComponent(libraryId)}/folders?${sp.toString()}`);
+  const res = await apiFetch(`/api/libraries/${encodeURIComponent(libraryId)}/folders?${sp.toString()}`);
   if (!res.ok) throw new Error('加载文件夹列表失败');
   return res.json();
 }
 
 export async function fetchFolderItems(libraryId: string, folderPath: string): Promise<FolderItemsResponse> {
   const sp = new URLSearchParams({ libraryId, folderPath });
-  const res = await fetch(`/api/folder-items?${sp.toString()}`);
+  const res = await apiFetch(`/api/folder-items?${sp.toString()}`);
   if (!res.ok) throw new Error('加载套图失败');
   return res.json();
 }
 
 export async function toggleFavorite(id: string): Promise<{ id: string; isFavorite: boolean; favoritesCount: number }> {
-  const res = await fetch('/api/favorites/toggle', {
+  const res = await apiFetch('/api/favorites/toggle', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id }),
@@ -139,13 +155,14 @@ export async function toggleFavorite(id: string): Promise<{ id: string; isFavori
 export async function updateConfig(
   patch: Partial<AppConfig>
 ): Promise<{ config: AppConfig; libraries: LibraryInfo[]; totalItems: number; rescanned: boolean }> {
-  const res = await fetch('/api/config', {
+  const res = await apiFetch('/api/config', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
   });
-  if (!res.ok) throw new Error('保存配置失败');
-  return res.json();
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error || '保存配置失败');
+  return data;
 }
 
 export async function triggerRescan(): Promise<{
@@ -154,7 +171,7 @@ export async function triggerRescan(): Promise<{
   scanDurationMs: number;
   scannedAt: number;
 }> {
-  const res = await fetch('/api/rescan', { method: 'POST' });
+  const res = await apiFetch('/api/rescan', { method: 'POST' });
   if (!res.ok) throw new Error('重新扫描失败');
   return res.json();
 }
@@ -166,7 +183,7 @@ export async function browseDirs(dir?: string): Promise<{
 }> {
   const sp = new URLSearchParams();
   if (dir) sp.set('dir', dir);
-  const res = await fetch(`/api/browse-dirs?${sp.toString()}`);
+  const res = await apiFetch(`/api/browse-dirs?${sp.toString()}`);
   if (!res.ok) throw new Error('读取目录失败');
   return res.json();
 }

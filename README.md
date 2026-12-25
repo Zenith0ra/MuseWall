@@ -2,7 +2,7 @@
 
 > Local-first, cross-device aesthetic gallery exhibition board for your personal photos, illustrations, photo sets, and videos.
 
-让硬盘里吃灰的存图真正“活起来”的本地跨端画廊展板。**只读挂载你的原有文件夹**，不复制、不修改任何原文件，电脑和手机（局域网 / Tailscale）打开浏览器就能像刷画廊一样美观浏览。
+让硬盘里吃灰的存图真正“活起来”的本地跨端画廊展板。支持直接挂载原有文件夹（默认不修改原图，也支持通过网页端上传新媒体到指定图库/子文件夹），电脑和手机（局域网 / Tailscale）打开浏览器就能像刷画廊一样美观浏览。
 
 ---
 
@@ -23,6 +23,8 @@
   - 启动仅扫描目录树（毫秒级），图片真实宽高与 EXIF 方向通过 `sharp` 异步解析并缓存在 `data/index-cache.json`。
   - 按需生成并缓存 WebP 缩略图至 `data/thumbs/`，不改动原图。
   - 内置 `fs.watch` 实时监听（3 秒防抖）：往文件夹里丢新图或新建套图目录后自动增量索引。
+- **漫游放映厅（ReelView）**：支持竖向滑动浏览、多种策展相框主题、自动播放与双击收藏。
+- **网页端上传与访问密码保护**：支持多文件上传至指定图库或新建子文件夹；可设置访问密码（`MUSEWALL_PASSWORD` 或设置页配置），本机直连免密，远程访问需登录。
 - **跨端 PWA & 双主题**
   - 响应式适配桌面端与手机端（底部导航栏 + `manifest.webmanifest` 可添加到手机主屏幕）。
   - 自动探测并展示本机、局域网与 Tailscale 访问地址。

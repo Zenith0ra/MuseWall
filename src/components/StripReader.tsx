@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Download, Heart, Maximize2, Minimize2, Smartphone } from 'lucide-react';
 import { fetchFolderItems, mediaUrl, triggerMediaDownload } from '../api';
 import type { MediaItem } from '../types';
@@ -14,10 +14,12 @@ interface StripReaderProps {
 type WidthMode = 'narrow' | 'medium' | 'full';
 
 export function StripReader({ libraryId, folderPath, folderName, onClose, onToggleFavorite }: StripReaderProps) {
+  const isElectron = Boolean(window.musewallDesktop?.isElectron);
   const [items, setItems] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [widthMode, setWidthMode] = useState<WidthMode>('medium');
   const [currentIdx, setCurrentIdx] = useState(1);
+  const scrollRafRef = useRef<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -25,6 +27,9 @@ export function StripReader({ libraryId, folderPath, folderName, onClose, onTogg
     fetchFolderItems(libraryId, folderPath)
       .then((res) => {
         if (!cancelled) setItems(res.items);
+      })
+      .catch(() => {
+        if (!cancelled) setItems([]);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -43,15 +48,20 @@ export function StripReader({ libraryId, folderPath, folderName, onClose, onTogg
     return () => {
       window.removeEventListener('keydown', onKey);
       document.body.style.overflow = '';
+      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
     };
   }, [onClose]);
 
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
-    const max = Math.max(1, el.scrollHeight - el.clientHeight);
-    const ratio = el.scrollTop / max;
-    const est = Math.min(items.length, Math.max(1, Math.round(ratio * (items.length - 1)) + 1));
-    setCurrentIdx(est);
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const max = Math.max(1, el.scrollHeight - el.clientHeight);
+      const ratio = el.scrollTop / max;
+      const est = Math.min(items.length, Math.max(1, Math.round(ratio * (items.length - 1)) + 1));
+      setCurrentIdx((prev) => (prev === est ? prev : est));
+    });
   };
 
   const widthClass =
@@ -60,8 +70,13 @@ export function StripReader({ libraryId, folderPath, folderName, onClose, onTogg
   return (
     <div className="fixed inset-0 z-50 bg-[#07080b] text-white flex flex-col">
       {/* Top sticky bar */}
-      <header className="shrink-0 h-14 px-3 sm:px-5 flex items-center justify-between gap-3 border-b border-white/10 bg-[#0a0b0f]/90 backdrop-blur-lg safe-pt">
-        <div className="flex items-center gap-2 min-w-0">
+      <header
+        style={isElectron ? { paddingRight: 152 } : undefined}
+        className={`shrink-0 h-14 px-3 sm:px-5 flex items-center justify-between gap-3 border-b border-white/10 bg-[#0a0b0f]/90 backdrop-blur-lg safe-pt ${
+          isElectron ? 'app-drag pr-[152px] sm:pr-[152px]' : ''
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0 app-no-drag">
           <button
             onClick={onClose}
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-medium cursor-pointer"
@@ -74,7 +89,7 @@ export function StripReader({ libraryId, folderPath, folderName, onClose, onTogg
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0 app-no-drag">
           <button
             onClick={() => setWidthMode('narrow')}
             className={`p-1.5 rounded-lg cursor-pointer ${widthMode === 'narrow' ? 'bg-amber-500 text-black' : 'bg-white/10 text-white/80 hover:bg-white/20'}`}

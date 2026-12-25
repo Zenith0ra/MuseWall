@@ -14,7 +14,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { fetchAuthStatus, fetchBootstrap, fetchFeed, logoutSession, thumbUrl, toggleFavorite, updateConfig } from './api';
+import { ApiAuthError, fetchAuthStatus, fetchBootstrap, fetchFeed, logoutSession, thumbUrl, toggleFavorite, updateConfig } from './api';
 import { FolderShelf } from './components/FolderShelf';
 import { LibraryPicker } from './components/LibraryPicker';
 import { Lightbox } from './components/Lightbox';
@@ -87,7 +87,11 @@ export default function App() {
   // Modals / Overlays
   const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
-  const [lightboxState, setLightboxState] = useState<{ items: MediaItem[]; index: number } | null>(null);
+  const [lightboxState, setLightboxState] = useState<
+    | { source: 'feed'; index: number }
+    | { source: 'custom'; items: MediaItem[]; index: number }
+    | null
+  >(null);
   const [stripState, setStripState] = useState<{ libraryId: string; folderPath: string; folderName: string } | null>(null);
 
   // History back-button management (Android back gesture / hardware back)
@@ -174,8 +178,8 @@ export default function App() {
     }
   }, [pushHistoryLayer, popHistoryLayerIfMatches]);
 
-  const openLightbox = useCallback((items: MediaItem[], index: number) => {
-    setLightboxState({ items, index });
+  const openLightbox = useCallback((items: MediaItem[], index: number, fromFeed = false) => {
+    setLightboxState(fromFeed ? { source: 'feed', index } : { source: 'custom', items, index });
     pushHistoryLayer('lightbox');
   }, [pushHistoryLayer]);
 
@@ -333,6 +337,13 @@ export default function App() {
         setFeedItems((prev) => (append ? [...prev, ...res.items] : res.items));
         setFeedTotal(res.total);
         setFeedHasMore(res.hasMore);
+      } catch (err) {
+        if (err instanceof ApiAuthError) {
+          setBootstrapped(false);
+          setNeedsLogin(true);
+        } else {
+          console.error('[feed] Failed to load page:', err);
+        }
       } finally {
         if (reqId === feedReqIdRef.current) {
           setFeedLoading(false);
@@ -391,14 +402,14 @@ export default function App() {
         prev.map((it) => (it.id === item.id ? { ...it, isFavorite: res.isFavorite } : it))
       );
       setLightboxState((prev) =>
-        prev
+        prev && prev.source === 'custom'
           ? {
               ...prev,
               items: prev.items.map((it) =>
                 it.id === item.id ? { ...it, isFavorite: res.isFavorite } : it
               ),
             }
-          : null
+          : prev
       );
     } catch {
       // ignore
@@ -629,7 +640,9 @@ export default function App() {
                 <button
                   onClick={() => {
                     setActiveLibraryId(null);
+                    setFolderPrefix('');
                     setMainTab('hub');
+                    popHistoryLayerIfMatches('library');
                   }}
                   className="p-2 rounded-full border hover:bg-white/10 transition-colors cursor-pointer"
                   style={{ borderColor: 'var(--border)' }}
@@ -692,10 +705,11 @@ export default function App() {
                 hasMore={feedHasMore}
                 loading={feedLoading}
                 fullOverlay
+                paused={Boolean(lightboxState || stripState || uploadOpen)}
                 onLoadMore={handleLoadMore}
                 onShuffle={handleShuffle}
                 onToggleFavorite={handleToggleFavorite}
-                onOpenLightbox={(idx) => openLightbox(feedItems, idx)}
+                onOpenLightbox={(idx) => openLightbox(feedItems, idx, true)}
                 onOpenFolderStrip={(libId, folderPath, folderName) =>
                   openStrip(libId, folderPath, folderName)
                 }
@@ -733,7 +747,7 @@ export default function App() {
                   hasMore={feedHasMore}
                   loading={feedLoading}
                   onLoadMore={handleLoadMore}
-                  onSelectItem={(_item, idx) => openLightbox(feedItems, idx)}
+                  onSelectItem={(_item, idx) => openLightbox(feedItems, idx, true)}
                   onToggleFavorite={handleToggleFavorite}
                   onOpenFolderStrip={(libId, folderPath, folderName) =>
                     openStrip(libId, folderPath, folderName)
@@ -750,10 +764,11 @@ export default function App() {
             title="漫游放映厅"
             hasMore={feedHasMore}
             loading={feedLoading}
+            paused={Boolean(lightboxState || stripState || uploadOpen)}
             onLoadMore={handleLoadMore}
             onShuffle={handleShuffle}
             onToggleFavorite={handleToggleFavorite}
-            onOpenLightbox={(idx) => openLightbox(feedItems, idx)}
+            onOpenLightbox={(idx) => openLightbox(feedItems, idx, true)}
             onOpenFolderStrip={(libId, folderPath, folderName) =>
               openStrip(libId, folderPath, folderName)
             }
@@ -870,6 +885,12 @@ export default function App() {
             onAuthChanged={(enabled) => setAuthEnabled(enabled)}
             onLogout={async () => {
               await logoutSession();
+              setFeedItems([]);
+              setActiveLibraryId(null);
+              setFolderPrefix('');
+              setMainTab('discovery');
+              setSearchInput('');
+              setSearchQuery('');
               setBootstrapped(false);
               setNeedsLogin(true);
             }}
@@ -913,7 +934,7 @@ export default function App() {
                 hasMore={feedHasMore}
                 loading={feedLoading}
                 onLoadMore={handleLoadMore}
-                onSelectItem={(_item, idx) => openLightbox(feedItems, idx)}
+                onSelectItem={(_item, idx) => openLightbox(feedItems, idx, true)}
                 onToggleFavorite={handleToggleFavorite}
                 onOpenFolderStrip={(libId, folderPath, folderName) =>
                   openStrip(libId, folderPath, folderName)
@@ -1012,7 +1033,7 @@ export default function App() {
       {/* Overlays */}
       {lightboxState && (
         <Lightbox
-          items={lightboxState.items}
+          items={lightboxState.source === 'feed' ? feedItems : lightboxState.items}
           index={lightboxState.index}
           librariesById={librariesById}
           onChangeIndex={(nextIdx) =>
@@ -1023,7 +1044,7 @@ export default function App() {
           onOpenFolderStrip={(libraryId, folderPath, folderName) =>
             openStrip(libraryId, folderPath, folderName, true)
           }
-          onLoadMore={handleLoadMore}
+          onLoadMore={lightboxState.source === 'feed' ? handleLoadMore : undefined}
         />
       )}
 

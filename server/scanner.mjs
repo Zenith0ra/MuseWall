@@ -29,43 +29,58 @@ function makeDynamicId(relDir) {
   return `auto-${slug || 'dir'}-${hash}`;
 }
 
+let memoryDimCache = null;
+
 function loadDimCache() {
+  if (memoryDimCache) return memoryDimCache;
   ensureDataDir();
-  if (!fs.existsSync(INDEX_CACHE_PATH)) return new Map();
+  if (!fs.existsSync(INDEX_CACHE_PATH)) {
+    memoryDimCache = new Map();
+    return memoryDimCache;
+  }
   try {
     const obj = JSON.parse(fs.readFileSync(INDEX_CACHE_PATH, 'utf8'));
-    return new Map(Object.entries(obj));
+    memoryDimCache = new Map(Object.entries(obj));
   } catch {
-    return new Map();
+    memoryDimCache = new Map();
   }
+  return memoryDimCache;
 }
 
 function saveDimCache(cacheMap) {
   ensureDataDir();
+  memoryDimCache = cacheMap;
   const obj = Object.fromEntries(cacheMap.entries());
+  const tmpPath = `${INDEX_CACHE_PATH}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   try {
-    fs.writeFileSync(INDEX_CACHE_PATH, JSON.stringify(obj), 'utf8');
+    fs.writeFileSync(tmpPath, JSON.stringify(obj), 'utf8');
+    fs.renameSync(tmpPath, INDEX_CACHE_PATH);
   } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore
+    }
     console.warn('[scanner] Failed to save index-cache.json:', err.message);
   }
 }
 
-function resolveLibraryAbsPath(rootDir, libPath) {
+export function resolveLibraryAbsPath(rootDir, libPath) {
   if (!libPath) return '';
   if (path.isAbsolute(libPath)) return path.resolve(libPath);
   return path.resolve(rootDir, libPath);
 }
 
-function isInsideDir(filePath, dirPath) {
+export function isInsideDir(filePath, dirPath) {
   const normFile = normalizePathKey(filePath);
   const normDir = normalizePathKey(dirPath).replace(/\/+$/, '');
   return normFile === normDir || normFile.startsWith(normDir + '/');
 }
 
-function walkDirectory(dirPath, ignoreSet, onFile) {
+async function walkDirectoryAsync(dirPath, ignoreSet, onFile) {
   let entries;
   try {
-    entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
   } catch (err) {
     console.warn(`[scanner] Cannot read directory ${dirPath}:`, err.message);
     return;
@@ -75,17 +90,17 @@ function walkDirectory(dirPath, ignoreSet, onFile) {
     const fullPath = path.join(dirPath, entry.name);
     if (entry.isDirectory()) {
       if (ignoreSet.has(entry.name.toLowerCase())) continue;
-      walkDirectory(fullPath, ignoreSet, onFile);
+      await walkDirectoryAsync(fullPath, ignoreSet, onFile);
     } else if (entry.isFile()) {
       const ext = path.extname(entry.name).toLowerCase();
       if (IMAGE_EXTS.has(ext) || VIDEO_EXTS.has(ext)) {
-        onFile(fullPath, entry.name, ext);
+        await onFile(fullPath, entry.name, ext);
       }
     }
   }
 }
 
-export function scanAllMedia(config) {
+export async function scanAllMediaAsync(config) {
   const startTime = Date.now();
   const ignoreSet = new Set((config.ignoreDirs || []).map((d) => d.toLowerCase()));
   const dimCache = loadDimCache();
@@ -110,14 +125,14 @@ export function scanAllMedia(config) {
   const uncachedItems = [];
   let cacheHits = 0;
 
-  function addLibraryItem(libObj, fullPath, fileName, ext) {
+  async function addLibraryItem(libObj, fullPath, fileName, ext) {
     const normFull = normalizePathKey(fullPath);
     if (seenPaths.has(normFull)) return;
     seenPaths.add(normFull);
 
     let stat;
     try {
-      stat = fs.statSync(fullPath);
+      stat = await fs.promises.stat(fullPath);
     } catch {
       return;
     }
@@ -174,15 +189,20 @@ export function scanAllMedia(config) {
   }
 
   function findOrCreateLibrary(fullPath) {
+    const rel = path.relative(config.rootDir, fullPath).replace(/\\/g, '/');
+    const parts = rel.split('/').filter(Boolean);
+    const isRootFile = parts.length <= 1;
+
     for (const lib of configuredLibs) {
+      // Never let a configured root-level '.' library swallow nested subfolders
+      if (!isRootFile && normalizePathKey(lib.absPath) === normalizePathKey(config.rootDir)) {
+        continue;
+      }
       if (isInsideDir(fullPath, lib.absPath)) {
         return lib;
       }
     }
 
-    const rel = path.relative(config.rootDir, fullPath).replace(/\\/g, '/');
-    const parts = rel.split('/').filter(Boolean);
-    const isRootFile = parts.length <= 1;
     let bucketRel = isRootFile ? '' : parts[0];
     if (!isRootFile && parts[0]?.toLowerCase() === 'collections' && parts.length >= 3) {
       bucketRel = `${parts[0]}/${parts[1]}`;
@@ -205,24 +225,26 @@ export function scanAllMedia(config) {
         isAuto: true,
       };
       libsMap.set(dynId, newLib);
-      configuredLibs.push(newLib);
-      configuredLibs.sort((a, b) => normalizePathKey(b.absPath).length - normalizePathKey(a.absPath).length);
+      if (!isRootFile) {
+        configuredLibs.push(newLib);
+        configuredLibs.sort((a, b) => normalizePathKey(b.absPath).length - normalizePathKey(a.absPath).length);
+      }
     }
     return libsMap.get(dynId);
   }
 
   if (config.rootDir && fs.existsSync(config.rootDir)) {
-    walkDirectory(config.rootDir, ignoreSet, (fullPath, fileName, ext) => {
+    await walkDirectoryAsync(config.rootDir, ignoreSet, async (fullPath, fileName, ext) => {
       const lib = findOrCreateLibrary(fullPath);
-      addLibraryItem(lib, fullPath, fileName, ext);
+      await addLibraryItem(lib, fullPath, fileName, ext);
     });
   }
 
   for (const lib of configuredLibs) {
     if (lib.isAuto) continue;
     if (!isInsideDir(lib.absPath, config.rootDir) && fs.existsSync(lib.absPath)) {
-      walkDirectory(lib.absPath, ignoreSet, (fullPath, fileName, ext) => {
-        addLibraryItem(lib, fullPath, fileName, ext);
+      await walkDirectoryAsync(lib.absPath, ignoreSet, async (fullPath, fileName, ext) => {
+        await addLibraryItem(lib, fullPath, fileName, ext);
       });
     }
   }

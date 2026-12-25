@@ -51,13 +51,11 @@ function readSavedAutoSec(): number {
   return AUTO_INTERVALS.includes(n) ? n : 3;
 }
 
+import { getNormalizedTilt } from '../utils/media';
+
 // Deterministic organic tilt angle in [-2.6°, +2.6°] per item id
 function getTiltDeg(id: string): number {
-  let hash = 0;
-  for (let i = 0; i < id.length; i += 1) {
-    hash = (hash * 31 + id.charCodeAt(i)) | 0;
-  }
-  const norm = ((Math.abs(hash) % 1000) / 1000) * 2 - 1;
+  const norm = getNormalizedTilt(id);
   const signed = norm >= 0 ? Math.max(0.85, norm * 2.6) : Math.min(-0.85, norm * 2.6);
   return Math.round(signed * 10) / 10;
 }
@@ -75,6 +73,7 @@ interface ReelViewProps {
   hasMore: boolean;
   loading: boolean;
   fullOverlay?: boolean;
+  paused?: boolean;
   onLoadMore: () => void;
   onShuffle: () => void;
   onToggleFavorite: (item: MediaItem) => void;
@@ -90,6 +89,7 @@ export function ReelView({
   hasMore,
   loading,
   fullOverlay = false,
+  paused = false,
   onLoadMore,
   onShuffle,
   onToggleFavorite,
@@ -135,6 +135,14 @@ export function ReelView({
   }, [firstId]);
 
   useEffect(() => {
+    if (items.length === 0) {
+      setActiveIndex(0);
+    } else if (activeIndex >= items.length) {
+      setActiveIndex(items.length - 1);
+    }
+  }, [items.length, activeIndex]);
+
+  useEffect(() => {
     if (hasMore && !loading && activeIndex >= items.length - 6) {
       onLoadMore();
     }
@@ -150,9 +158,20 @@ export function ReelView({
     [items.length]
   );
 
+  useEffect(() => {
+    if (!paused) return;
+    scrollRef.current?.querySelectorAll('video').forEach((v) => {
+      try {
+        v.pause();
+      } catch {
+        // ignore
+      }
+    });
+  }, [paused]);
+
   const activeItem = items[activeIndex];
   useEffect(() => {
-    if (!autoPlay || items.length <= 1) return;
+    if (!autoPlay || paused || items.length <= 1) return;
     if (activeItem?.type === 'video') return;
     const timer = window.setInterval(() => {
       const next = activeIndex + 1;
@@ -163,9 +182,10 @@ export function ReelView({
       }
     }, autoSec * 1000);
     return () => window.clearInterval(timer);
-  }, [autoPlay, autoSec, activeIndex, items.length, activeItem?.type, scrollToSlide]);
+  }, [autoPlay, paused, autoSec, activeIndex, items.length, activeItem?.type, scrollToSlide]);
 
   useEffect(() => {
+    if (paused) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'ArrowDown' || e.key === 'j') {
@@ -185,7 +205,7 @@ export function ReelView({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeIndex, activeItem, styleMenuOpen, scrollToSlide, onToggleFavorite]);
+  }, [paused, activeIndex, activeItem, styleMenuOpen, scrollToSlide, onToggleFavorite]);
 
   useEffect(() => {
     return () => {
@@ -714,7 +734,7 @@ function ExhibitionScene({
               <g transform="translate(18, 22) rotate(-14)" opacity="0.55">
                 <circle cx="0" cy="0" r="14" fill="none" stroke="#6c5a47" strokeWidth="1.2" />
                 <circle cx="0" cy="0" r="10.5" fill="none" stroke="#6c5a47" strokeWidth="0.7" />
-                <text x="0" y="2.5" textAnchor="middle" fontSize="5.5" fill="#6c5a47" fontFamily="monospace">2026</text>
+                <text x="0" y="2.5" textAnchor="middle" fontSize="5.5" fill="#6c5a47" fontFamily="monospace">{new Date(item.mtimeMs || Date.now()).getFullYear()}</text>
               </g>
               {/* Postage stamp */}
               <g transform="translate(26, 4) rotate(7)">
@@ -822,7 +842,7 @@ function ExhibitionScene({
         {/* Masthead */}
         <div className="px-4 pt-3 pb-2 text-center border-b border-[#1d1a16]/15 shrink-0">
           <div className="flex items-center justify-between text-[8px] font-mono tracking-[0.18em] text-[#6d6458] mb-0.5">
-            <span>VOL. 2026</span>
+            <span>VOL. {new Date(item.mtimeMs || Date.now()).getFullYear()}</span>
             <span>ARCHIVE</span>
             <span>NO. {num}</span>
           </div>
@@ -857,7 +877,7 @@ function ExhibitionScene({
               <rect key={x} x={x} y="1" width={i % 3 === 0 ? 2 : 1.1} height="20" fill="#1b1815" />
             ))}
             <text x="28" y="27" textAnchor="middle" fontSize="5.2" fontFamily="monospace" fill="#1b1815" letterSpacing="0.8">
-              9 772026 {num}
+              9 77{new Date(item.mtimeMs || Date.now()).getFullYear()} {num}
             </text>
           </svg>
         </div>
@@ -902,7 +922,7 @@ function ExhibitionScene({
             <ArtAperture item={item} isCurrent={isCurrent} matteClass="bg-[#09090b]" className="w-full h-full" />
             {/* Classic glowing quartz camera date stamp */}
             <span className="pointer-events-none absolute bottom-2 right-2.5 text-[10px] font-mono font-bold tracking-[0.16em] text-orange-400/90 drop-shadow-[0_0_6px_rgba(251,146,60,0.75)]">
-              &apos;26 12 23
+              &apos;{new Date(item.mtimeMs || Date.now()).toISOString().slice(2, 10).replace(/-/g, ' ')}
             </span>
           </div>
 

@@ -2,13 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Heart, Play } from 'lucide-react';
 import { mediaUrl, thumbUrl } from '../api';
 import type { BoardStyle, Density, LibraryInfo, MediaItem } from '../types';
+import { getNormalizedTilt } from '../utils/media';
 
 interface MasonryGridProps {
   items: MediaItem[];
   librariesById: Map<string, LibraryInfo>;
   density: Density;
   boardStyle: BoardStyle;
-  indexOffset?: number;
   hasMore: boolean;
   loading: boolean;
   onLoadMore: () => void;
@@ -26,12 +26,7 @@ function getColumnCount(width: number, density: Density): number {
 
 // Deterministic organic micro-tilt per item id
 function getCardTilt(id: string, maxDeg: number): number {
-  let hash = 0;
-  for (let i = 0; i < id.length; i += 1) {
-    hash = (hash * 31 + id.charCodeAt(i)) | 0;
-  }
-  const norm = ((Math.abs(hash) % 1000) / 1000) * 2 - 1;
-  return Math.round(norm * maxDeg * 100) / 100;
+  return Math.round(getNormalizedTilt(id) * maxDeg * 100) / 100;
 }
 
 // Subtle staggered top offsets per column so dynamic wall never feels like a spreadsheet
@@ -42,7 +37,6 @@ export function MasonryGrid({
   librariesById,
   density,
   boardStyle,
-  indexOffset = 0,
   hasMore,
   loading,
   onLoadMore,
@@ -64,10 +58,8 @@ export function MasonryGrid({
     updateCols();
     const ro = new ResizeObserver(updateCols);
     if (containerRef.current) ro.observe(containerRef.current);
-    window.addEventListener('resize', updateCols);
     return () => {
       ro.disconnect();
-      window.removeEventListener('resize', updateCols);
     };
   }, [density]);
 
@@ -101,12 +93,12 @@ export function MasonryGrid({
       const w = item.width > 0 ? item.width : 4;
       const h = item.height > 0 ? item.height : 3;
       const ratio = h / w;
-      colItems[best].push({ item, index: localIdx + indexOffset });
+      colItems[best].push({ item, index: localIdx });
       colHeights[best] += ratio + (boardStyle === 'polaroid' ? 0.22 : 0.05);
     });
 
     return colItems;
-  }, [items, cols, indexOffset, boardStyle]);
+  }, [items, cols, boardStyle]);
 
   const gapClass =
     boardStyle === 'seamless'

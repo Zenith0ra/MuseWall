@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { ArrowRight, ChevronDown, ChevronRight, Layers } from 'lucide-react';
 import { thumbUrl } from '../api';
 import type { LibraryInfo } from '../types';
@@ -18,7 +18,6 @@ export function LibraryPicker({
   onSelectLibrary,
   onOpenHub,
 }: LibraryPickerProps) {
-  const rootRef = useRef<HTMLDivElement>(null);
   const nonEmpty = libraries.filter((l) => l.itemCount > 0);
 
   useEffect(() => {
@@ -31,7 +30,7 @@ export function LibraryPicker({
   }, [open, onOpenChange]);
 
   return (
-    <div ref={rootRef} className="relative shrink-0">
+    <div className="relative shrink-0">
       <button
         onClick={() => onOpenChange(!open)}
         className="flex items-center gap-1.5 px-3 h-8 rounded-full border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap hover:bg-white/10"

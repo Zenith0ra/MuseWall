@@ -48,14 +48,16 @@ function buildLibrarySequence(items, rng, equalizeSubfolders) {
     result.push(bucket.items[bucket.idx]);
     bucket.idx += 1;
     if (bucket.idx >= bucket.items.length) {
-      buckets.splice(pick, 1);
+      const last = buckets.length - 1;
+      buckets[pick] = buckets[last];
+      buckets.pop();
     }
   }
   return result;
 }
 
 export class FeedSampler {
-  constructor(maxEntries = 24) {
+  constructor(maxEntries = 10) {
     this.maxEntries = maxEntries;
     this.cache = new Map();
   }

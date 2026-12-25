@@ -66,8 +66,10 @@ export function SettingsView({
 
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [rescanning, setRescanning] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [pwStatus, setPwStatus] = useState('');
   const [pwBusy, setPwBusy] = useState(false);
@@ -77,10 +79,19 @@ export function SettingsView({
       setPwStatus('请输入至少 4 位新密码');
       return;
     }
+    if (authEnabled && !isLocalDirect && !currentPassword) {
+      setPwStatus('远程修改密码请先输入当前密码');
+      return;
+    }
     setPwBusy(true);
     setPwStatus('');
     try {
-      await updateAuthSettings({ enabled: true, password: newPassword });
+      await updateAuthSettings({
+        enabled: true,
+        password: newPassword,
+        ...(authEnabled && !isLocalDirect ? { currentPassword } : {}),
+      });
+      setCurrentPassword('');
       setNewPassword('');
       onAuthChanged?.(true);
       setPwStatus('✓ 密码已更新（其他设备需重新登录）');
@@ -189,21 +200,27 @@ export function SettingsView({
   const handleSave = async () => {
     setSaving(true);
     setSavedNotice(false);
+    setSaveError('');
     try {
+      const effectivePinned =
+        homeMode === 'library' ? pinnedLibraryId || draftLibs[0]?.id || '' : pinnedLibraryId;
       await onSaveConfig({
         rootDir,
         homeMode,
-        pinnedLibraryId,
+        pinnedLibraryId: effectivePinned,
         equalizeSubfolders,
         activePreset,
         ignoreDirs: ignoreText
           .split(/[,，\n]/)
           .map((s) => s.trim())
           .filter(Boolean),
-        libraries: draftLibs.filter((l) => l.path.trim()),
+        // Exclude auto-discovered '.' root-media placeholder so it doesn't freeze subfolder auto-discovery
+        libraries: draftLibs.filter((l) => l.path.trim() && !(l.id === 'root-media' && l.path.trim() === '.')),
       });
       setSavedNotice(true);
       window.setTimeout(() => setSavedNotice(false), 2600);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : '保存失败');
     } finally {
       setSaving(false);
     }
@@ -211,9 +228,12 @@ export function SettingsView({
 
   const handleRescan = async () => {
     setRescanning(true);
+    setSaveError('');
     try {
       const res = await triggerRescan();
       onRescanned(res);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : '重新扫描失败');
     } finally {
       setRescanning(false);
     }
@@ -261,6 +281,11 @@ export function SettingsView({
           )}
         </button>
       </div>
+      {saveError && (
+        <p className="text-xs text-rose-400 px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/20">
+          {saveError}
+        </p>
+      )}
 
       {/* Sub-tabs */}
       <div className="flex gap-2 border-b" style={{ borderColor: 'var(--border)' }}>
@@ -515,6 +540,19 @@ export function SettingsView({
                 通过公网 / Tailscale Funnel 访问必须输入密码（本机桌面窗口自动免密直进）。
               </p>
               <div className="flex flex-col sm:flex-row gap-2">
+                {authEnabled && !isLocalDirect && (
+                  <input
+                    type="password"
+                    value={currentPassword}
+                    onChange={(e) => {
+                      setCurrentPassword(e.target.value);
+                      if (pwStatus) setPwStatus('');
+                    }}
+                    placeholder="当前密码"
+                    className="w-36 text-xs px-3 py-2 rounded-xl border outline-none"
+                    style={{ background: 'var(--bg-chip)', borderColor: 'var(--border-strong)', color: 'var(--text)' }}
+                  />
+                )}
                 <input
                   type="password"
                   value={newPassword}

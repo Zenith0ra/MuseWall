@@ -1,19 +1,28 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { promisify } from 'node:util';
 import { DATA_DIR, ensureDataDir } from './config.mjs';
+
+const scryptAsync = promisify(crypto.scrypt);
 
 const AUTH_PATH = path.join(DATA_DIR, 'auth.json');
 const COOKIE_NAME = 'musewall_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const MAX_FAILS = 8;
 const LOCK_MS = 15 * 60 * 1000; // 15 minutes
+const MAX_TRACKED_CLIENTS = 1000;
 
 let state = null;
 const failTracker = new Map();
 
-function hashPassword(password, salt) {
+function hashPasswordSync(password, salt) {
   return crypto.scryptSync(String(password), String(salt), 64).toString('hex');
+}
+
+async function hashPasswordAsync(password, salt) {
+  const buf = await scryptAsync(String(password), String(salt), 64);
+  return buf.toString('hex');
 }
 
 function defaultState() {
@@ -24,7 +33,7 @@ function defaultState() {
     return {
       enabled: true,
       salt,
-      passwordHash: hashPassword(envPw, salt),
+      passwordHash: hashPasswordSync(envPw, salt),
       sessionSecret,
       bypassLocalhost: true,
     };
@@ -47,6 +56,7 @@ export function loadAuth() {
   }
   try {
     const raw = JSON.parse(fs.readFileSync(AUTH_PATH, 'utf8'));
+    const hadSecret = Boolean(raw?.sessionSecret);
     state = {
       enabled: Boolean(raw?.enabled && raw?.salt && raw?.passwordHash),
       salt: String(raw?.salt || ''),
@@ -54,6 +64,9 @@ export function loadAuth() {
       sessionSecret: String(raw?.sessionSecret || crypto.randomBytes(32).toString('hex')),
       bypassLocalhost: raw?.bypassLocalhost !== false,
     };
+    if (!hadSecret) {
+      saveAuth(state);
+    }
     return state;
   } catch {
     state = defaultState();
@@ -64,7 +77,9 @@ export function loadAuth() {
 
 function saveAuth(next) {
   ensureDataDir();
-  fs.writeFileSync(AUTH_PATH, JSON.stringify(next, null, 2), 'utf8');
+  const tmpPath = `${AUTH_PATH}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(next, null, 2), 'utf8');
+  fs.renameSync(tmpPath, AUTH_PATH);
   state = next;
 }
 
@@ -73,17 +88,18 @@ export function getAuthState() {
   return state;
 }
 
-export function setPassword(newPassword) {
+export async function setPassword(newPassword) {
   const pw = String(newPassword || '');
   if (pw.length < 4) {
     throw new Error('密码至少需要 4 个字符');
   }
   const current = getAuthState();
   const salt = crypto.randomBytes(16).toString('hex');
+  const passwordHash = await hashPasswordAsync(pw, salt);
   const next = {
     enabled: true,
     salt,
-    passwordHash: hashPassword(pw, salt),
+    passwordHash,
     // Rotate session secret so old sessions are invalidated on password change
     sessionSecret: crypto.randomBytes(32).toString('hex'),
     bypassLocalhost: current.bypassLocalhost !== false,
@@ -102,10 +118,10 @@ export function disableAuth() {
   return next;
 }
 
-export function verifyPassword(password) {
+export async function verifyPassword(password) {
   const cur = getAuthState();
   if (!cur.enabled || !cur.salt || !cur.passwordHash) return false;
-  const candidate = Buffer.from(hashPassword(password, cur.salt), 'hex');
+  const candidate = Buffer.from(await hashPasswordAsync(password, cur.salt), 'hex');
   const expected = Buffer.from(cur.passwordHash, 'hex');
   if (candidate.length !== expected.length) return false;
   return crypto.timingSafeEqual(candidate, expected);
@@ -119,7 +135,11 @@ function parseCookies(header) {
     if (idx <= 0) continue;
     const k = part.slice(0, idx).trim();
     const v = part.slice(idx + 1).trim();
-    map[k] = decodeURIComponent(v);
+    try {
+      map[k] = decodeURIComponent(v);
+    } catch {
+      map[k] = v;
+    }
   }
   return map;
 }
@@ -128,24 +148,30 @@ function signPayload(payloadB64, secret) {
   return crypto.createHmac('sha256', secret).update(payloadB64).digest('hex');
 }
 
+function isHttpsRequest(req) {
+  return String(req?.headers?.['x-forwarded-proto'] || '').toLowerCase() === 'https';
+}
+
 export function createSessionCookie(req) {
   const cur = getAuthState();
   const payload = Buffer.from(JSON.stringify({ exp: Date.now() + SESSION_TTL_MS })).toString('base64url');
   const sig = signPayload(payload, cur.sessionSecret);
   const token = `${payload}.${sig}`;
-  const isHttps = String(req?.headers?.['x-forwarded-proto'] || '').toLowerCase() === 'https';
   const maxAge = Math.floor(SESSION_TTL_MS / 1000);
-  return `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${isHttps ? '; Secure' : ''}`;
+  return `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${isHttpsRequest(req) ? '; Secure' : ''}`;
 }
 
-export function clearSessionCookie() {
-  return `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
+export function clearSessionCookie(req) {
+  return `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${isHttpsRequest(req) ? '; Secure' : ''}`;
+}
+
+function isLoopbackAddress(addr) {
+  const s = String(addr || '');
+  return s === '127.0.0.1' || s === '::1' || s === '::ffff:127.0.0.1';
 }
 
 export function isDirectLocalRequest(req, port) {
-  const remote = String(req.socket?.remoteAddress || '');
-  const isLoopback = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
-  if (!isLoopback) return false;
+  if (!isLoopbackAddress(req.socket?.remoteAddress)) return false;
 
   const host = String(req.headers?.host || '').toLowerCase();
   const allowedHosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`]);
@@ -191,30 +217,61 @@ export function isAuthenticated(req, port) {
 }
 
 function getClientKey(req) {
-  const fwd = String(req.headers?.['x-forwarded-for'] || '').split(',')[0].trim();
-  return fwd || String(req.socket?.remoteAddress || 'unknown');
+  const remote = String(req.socket?.remoteAddress || 'unknown');
+  if (isLoopbackAddress(remote) && req.headers?.['x-forwarded-for']) {
+    const hops = String(req.headers['x-forwarded-for'])
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (let i = hops.length - 1; i >= 0; i -= 1) {
+      if (!isLoopbackAddress(hops[i])) return hops[i];
+    }
+    if (hops.length > 0) return hops[hops.length - 1];
+  }
+  return remote;
+}
+
+function pruneFailTracker(now) {
+  for (const [k, entry] of failTracker) {
+    if (entry.lockUntil && entry.lockUntil <= now) {
+      failTracker.delete(k);
+    } else if (!entry.lockUntil && entry.updatedAt && now - entry.updatedAt > LOCK_MS) {
+      failTracker.delete(k);
+    }
+  }
+  while (failTracker.size >= MAX_TRACKED_CLIENTS) {
+    const oldest = failTracker.keys().next().value;
+    if (oldest === undefined) break;
+    failTracker.delete(oldest);
+  }
 }
 
 export function checkRateLimit(req) {
   const key = getClientKey(req);
+  const now = Date.now();
   const entry = failTracker.get(key);
   if (!entry) return { allowed: true, retryAfterSec: 0 };
-  if (entry.lockUntil && entry.lockUntil > Date.now()) {
-    return { allowed: false, retryAfterSec: Math.ceil((entry.lockUntil - Date.now()) / 1000) };
+  if (entry.lockUntil && entry.lockUntil > now) {
+    return { allowed: false, retryAfterSec: Math.ceil((entry.lockUntil - now) / 1000) };
   }
-  if (entry.lockUntil && entry.lockUntil <= Date.now()) {
+  if (entry.lockUntil && entry.lockUntil <= now) {
     failTracker.delete(key);
-    return { allowed: true, retryAfterSec: 0 };
   }
   return { allowed: true, retryAfterSec: 0 };
 }
 
 export function recordFailure(req) {
   const key = getClientKey(req);
-  const entry = failTracker.get(key) || { count: 0, lockUntil: 0 };
+  const now = Date.now();
+  let entry = failTracker.get(key);
+  if (!entry) {
+    pruneFailTracker(now);
+    entry = { count: 0, lockUntil: 0, updatedAt: now };
+  }
   entry.count += 1;
+  entry.updatedAt = now;
   if (entry.count >= MAX_FAILS) {
-    entry.lockUntil = Date.now() + LOCK_MS;
+    entry.lockUntil = now + LOCK_MS;
     entry.count = 0;
   }
   failTracker.set(key, entry);

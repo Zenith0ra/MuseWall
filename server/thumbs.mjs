@@ -1,7 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import sharp from 'sharp';
 import { DATA_DIR, ensureDataDir } from './config.mjs';
+
+export const MIME_MAP = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.avif': 'image/avif',
+  '.bmp': 'image/bmp',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+};
 
 export const THUMB_DIR = path.join(DATA_DIR, 'thumbs');
 
@@ -78,15 +92,28 @@ export async function getOrCreateThumb(item, requestedWidth) {
   }
 
   const job = runWithLimit(async () => {
-    const tmpPath = `${outPath}.${process.pid}.${Date.now()}.tmp`;
+    const tmpPath = `${outPath}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     try {
       await sharp(item.fullPath, { failOn: 'none' })
         .rotate()
         .resize({ width, withoutEnlargement: true })
         .webp({ quality: 82 })
         .toFile(tmpPath);
-      fs.renameSync(tmpPath, outPath);
-      return true;
+      let renamed = false;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        try {
+          fs.renameSync(tmpPath, outPath);
+          renamed = true;
+          break;
+        } catch (err) {
+          if ((err?.code === 'EPERM' || err?.code === 'EBUSY') && attempt < 3) {
+            await new Promise((r) => setTimeout(r, 40 * (attempt + 1)));
+          } else {
+            throw err;
+          }
+        }
+      }
+      return renamed;
     } catch (err) {
       try {
         if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
@@ -109,14 +136,7 @@ export async function getOrCreateThumb(item, requestedWidth) {
   }
 
   // Fallback to original file
-  const fallbackMime = {
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.png': 'image/png',
-    '.webp': 'image/webp',
-    '.avif': 'image/avif',
-    '.bmp': 'image/bmp',
-  }[item.ext] || 'application/octet-stream';
+  const fallbackMime = MIME_MAP[item.ext] || 'application/octet-stream';
 
   return { path: item.fullPath, contentType: fallbackMime, isOriginal: true };
 }

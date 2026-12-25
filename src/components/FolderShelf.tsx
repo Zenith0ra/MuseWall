@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BookOpen, ChevronRight, FolderOpen } from 'lucide-react';
-import { fetchLibraryFolders, thumbUrl } from '../api';
+import { fetchLibraryFolders, mediaUrl, thumbUrl } from '../api';
 import type { FolderCard, MediaItem } from '../types';
 
 interface FolderShelfProps {
@@ -25,15 +25,20 @@ export function FolderShelf({
   const [folders, setFolders] = useState<FolderCard[]>([]);
   const [directItems, setDirectItems] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setError('');
     fetchLibraryFolders(libraryId, prefix)
       .then((res) => {
         if (cancelled) return;
         setFolders(res.folders);
         setDirectItems(res.directItems);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : '加载失败');
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -91,6 +96,8 @@ export function FolderShelf({
         <div className="py-16 flex justify-center">
           <span className="w-6 h-6 rounded-full border-2 border-amber-400 border-t-transparent animate-spin" />
         </div>
+      ) : error ? (
+        <div className="py-16 text-center text-sm text-rose-400">{error}</div>
       ) : (
         <>
           {folders.length > 0 && (
@@ -161,7 +168,7 @@ export function FolderShelf({
                   >
                     {item.type === 'video' ? (
                       <video
-                        src={`/api/media/${item.id}#t=0.5`}
+                        src={`${mediaUrl(item.id)}#t=0.5`}
                         preload="metadata"
                         muted
                         playsInline

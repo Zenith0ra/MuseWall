@@ -1,65 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
+import { ensureServerReady, PROJECT_ROOT, readPort } from '../scripts/server-util.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PROJECT_ROOT = path.resolve(__dirname, '..');
-const DATA_DIR = path.join(PROJECT_ROOT, 'data');
-const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
-const LOG_PATH = path.join(DATA_DIR, 'server.log');
 const ICON_PATH = path.join(PROJECT_ROOT, 'public', 'icon.ico');
-
-function readPort() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
-    const p = Number(raw?.port);
-    if (Number.isInteger(p) && p > 0 && p < 65536) return p;
-  } catch {
-    // fallback
-  }
-  return Number(process.env.PORT) || 3845;
-}
-
-async function isServerReady(port) {
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 900);
-    const res = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: ctrl.signal });
-    clearTimeout(timer);
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
-function startBackgroundServer() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const out = fs.openSync(LOG_PATH, 'a');
-  const child = spawn('node', [path.join(PROJECT_ROOT, 'server', 'index.mjs')], {
-    cwd: PROJECT_ROOT,
-    detached: true,
-    windowsHide: true,
-    stdio: ['ignore', out, out],
-  });
-  child.unref();
-  try {
-    fs.closeSync(out);
-  } catch {
-    // ignore
-  }
-}
-
-async function ensureServer(port) {
-  if (await isServerReady(port)) return;
-  startBackgroundServer();
-  const deadline = Date.now() + 10000;
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 250));
-    if (await isServerReady(port)) return;
-  }
-}
 
 let mainWindow = null;
 
@@ -77,7 +23,7 @@ if (!gotLock) {
 
 async function createWindow() {
   const port = readPort();
-  await ensureServer(port);
+  await ensureServerReady(port, { timeoutMs: 30000, useElectronAsNode: true });
 
   const win = new BrowserWindow({
     width: 1360,
@@ -97,6 +43,7 @@ async function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
 
@@ -106,7 +53,14 @@ async function createWindow() {
   });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url).catch(() => {});
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        shell.openExternal(parsed.toString()).catch(() => {});
+      }
+    } catch {
+      // ignore invalid URLs
+    }
     return { action: 'deny' };
   });
 
@@ -130,11 +84,15 @@ ipcMain.on('musewall:set-theme', (_event, theme) => {
 
 app.whenReady().then(() => {
   if (!gotLock) return;
-  void createWindow();
+  createWindow().catch((err) => {
+    console.error('[electron] Failed to create window:', err?.message || err);
+  });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      void createWindow();
+      createWindow().catch((err) => {
+    console.error('[electron] Failed to create window:', err?.message || err);
+  });
     }
   });
 });
