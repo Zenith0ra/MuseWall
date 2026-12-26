@@ -165,7 +165,7 @@ export function clearSessionCookie(req) {
   return `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${isHttpsRequest(req) ? '; Secure' : ''}`;
 }
 
-function isLoopbackAddress(addr) {
+export function isLoopbackAddress(addr) {
   const s = String(addr || '');
   return s === '127.0.0.1' || s === '::1' || s === '::ffff:127.0.0.1';
 }

@@ -25,6 +25,7 @@ import {
   createSessionCookie,
   clearSessionCookie,
   isDirectLocalRequest,
+  isLoopbackAddress,
   isAuthenticated,
   checkRateLimit,
   recordFailure,
@@ -260,7 +261,13 @@ function checkSameOrigin(req, res, next) {
     try {
       const originHost = new URL(origin).host.toLowerCase();
       const reqHost = String(req.headers.host || '').toLowerCase();
-      if (originHost && reqHost && originHost !== reqHost) {
+      const fwdHost = isLoopbackAddress(req.socket?.remoteAddress)
+        ? String(req.headers['x-forwarded-host'] || '').split(',')[0].trim().toLowerCase()
+        : '';
+      const hostMatches =
+        (originHost && reqHost && originHost === reqHost) ||
+        (originHost && fwdHost && originHost === fwdHost);
+      if (!hostMatches) {
         return res.status(403).json({ error: 'Origin mismatch' });
       }
     } catch {
